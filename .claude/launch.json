@@ -1,0 +1,4 @@
+{ "version": "0.0.1", "configurations": [
+  { "name": "savan", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3100 },
+  { "name": "savan-prod", "runtimeExecutable": "npm", "runtimeArgs": ["run", "start"], "port": 3100 }
+] }

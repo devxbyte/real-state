@@ -1,0 +1,17 @@
+/** Camera and storey sizes shared by the tower render and the hero assembly. */
+export const H = 3.3, LOBBY = 6.4, STOREYS = 6;
+const yaw = -0.5, pitch = 0.075;
+// Looking slightly up and in from the left, with parallel lines of sight.
+const F = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+const R = [Math.cos(yaw), 0, -Math.sin(yaw)];
+const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+export const project = (p) => [R, U].map((a) => a[0] * p[0] + a[1] * p[1] + a[2] * p[2]);
+/** On-screen height of one storey, in metres. */
+export const RISE = H * U[1];
+export const CAM = {
+  axes: [R, U, F],
+  views: {
+    storeys: { x0: -19, x1: 19, y0: LOBBY - 0.5, y1: LOBBY + STOREYS * H + 8 },
+    base: { x0: -36, x1: 36, y0: -4, y1: LOBBY + 4 },
+  },
+};
