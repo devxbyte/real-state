@@ -14,8 +14,8 @@ interface State {
   units: Unit[];
   /** Storey the photograph is zooming into. */
   dive: number | null;
-  /** The hero shows the drone lap in place of the photograph. */
-  drone: boolean;
+  /** Time of day in the hero photograph: 0 is night, 1 is day. */
+  day: number;
   /** Baked light set used indoors. */
   evening: boolean;
   /** The light set on screen. It follows `evening` once everything for it has loaded, so room and city change together. */
@@ -38,7 +38,7 @@ export const useStore = create<State>((set, get) => ({
   unit: null,
   units: [],
   dive: null,
-  drone: false,
+  day: 0,
   evening: true,
   lit: true,
   room: null,

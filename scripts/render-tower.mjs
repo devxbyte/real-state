@@ -1,24 +1,23 @@
 /**
  * Path-traces the tower for the hero photograph.
  *
- *   node scripts/render-tower.mjs [samples] [pixels per metre] [storeys|base]
- *   node scripts/render-tower.mjs [samples] [picture width] drone [frames, e.g. 0,15,30]
+ *   node scripts/render-tower.mjs [samples] [pixels per metre]
  *
  * The camera is parallel, so every group of four storeys repeats exactly. Only a short
  * tower (lobby, six storeys, roof) is rendered; make-hero.mjs stacks it to 22 floors.
- * Writes .work/tower/storeys.png and base.png with transparent surroundings. The drone frames
- * use the whole tower in true perspective, and also keep distances (.work/drone/tower-<frame>).
+ * Writes .work/tower/storeys.png and base.png with transparent surroundings.
  */
 import { Worker, isMainThread, workerData, parentPort } from "node:worker_threads";
 import { mkdir, writeFile } from "node:fs/promises";
 import sharp from "sharp";
 import { buildBvh, traverse } from "./bvh.mjs";
-import { existsSync } from "node:fs";
-import { CAM, droneView, H, KEYS, LOBBY, STOREYS as SHORT, VIEW } from "./tower-camera.mjs";
+import { CAM, H, LOBBY, STOREYS } from "./tower-camera.mjs";
 
-const DRONE = process.argv[4] === "drone", STOREYS = DRONE ? 22 : SHORT;
-const SUN = norm([-0.75, 0.55, 0.6]);
-const SUN_E = [0.05, 0.065, 0.11]; // moon through cloud
+const DAY = process.env.TIME === "day", TAIL = DAY ? "-day" : "";
+const SUN = norm(DAY ? [-0.62, 0.5, 0.6] : [-0.75, 0.55, 0.6]);
+const SUN_E = DAY ? [3.7, 3.35, 2.85] : [0.05, 0.065, 0.11]; // afternoon sun, or the moon through cloud
+/** How much of the lamplight is left: rooms, terrace washes, garden spots. */
+const LIT = DAY ? [0.3, 0.06, 0] : [1, 1, 1];
 const LAMP = [1, 0.7, 0.4];
 
 function norm(a) { const l = Math.hypot(...a); return a.map((v) => v / l); }
@@ -33,12 +32,12 @@ const M = {
   bark: mat("bark", [0.18, 0.13, 0.09]), grass: mat("grass", [0.12, 0.2, 0.06], { ground: 1 }),
   wall: mat("wall", [0.78, 0.72, 0.62], { room: 1 }), ceil: mat("ceil", [0.8, 0.77, 0.7], { room: 1 }), wood: mat("wood", [0.36, 0.25, 0.16], { room: 1 }), curtain: mat("curtain", [0.82, 0.79, 0.73], { room: 1 }),
   sofa: mat("sofa", [0.55, 0.5, 0.42], { room: 1 }), green: mat("green", [0.07, 0.2, 0.15], { room: 1 }), art: mat("art", [0.5, 0.16, 0.2], { room: 1 }), dark: mat("dark", [0.12, 0.09, 0.07], { room: 1 }),
-  glow: mat("glow", [1, 1, 1], { emit: [7, 4.9, 2.9] }), cove: mat("cove", [1, 1, 1], { emit: [3.4, 2.2, 1.15], wash: 1 }),
+  glow: mat("glow", [1, 1, 1], { emit: DAY ? [2.4, 1.8, 1.2] : [7, 4.9, 2.9] }), cove: mat("cove", [1, 1, 1], { emit: DAY ? [0.5, 0.4, 0.3] : [3.4, 2.2, 1.15], wash: 1 }),
 };
 
 /* ---------- worker ---------- */
 if (!isMainThread) {
-  const { scene: S, glass: G, env, mats, sun, sunE, views, of } = workerData;
+  const { lit: LIT, scene: S, glass: G, env, mats, sun, sunE, view, rows } = workerData;
   let seed = 7919 * (workerData.n + 1);
   const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const cell = (x, y, z) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -54,17 +53,17 @@ if (!isMainThread) {
     const i = (Math.min(env.h - 1, Math.floor(v * env.h)) * env.w + Math.min(env.w - 1, Math.floor(u * env.w))) * 3;
     out[0] = env.data[i]; out[1] = env.data[i + 1]; out[2] = env.data[i + 2];
   };
+  const { w: PW, spp, scale, x0, y1 } = view;
+  const [R, U, F] = view.axes;
   const c = [0, 0, 0];
-  for (const view of views) for (let y = workerData.n; y < view.h; y += of) {
-    const { w: PW, spp, scale, x0, y1 } = view, [R, U, F] = view.axes ?? [], far = new Float32Array(PW).fill(9000);
+  for (const y of rows) {
     const out = new Float32Array(PW * 10); // colour 3, alpha, albedo 3, normal 3
     for (let px = 0; px < PW; px++) {
       const o10 = px * 10;
       for (let s = 0; s < spp; s++) {
         const sx = x0 + (px + rnd()) / scale, sy = y1 - (y + rnd()) / scale;
-        const o = view.eye ? [...view.eye] : [R[0] * sx + U[0] * sy - F[0] * 120, R[1] * sx + U[1] * sy - F[1] * 120, R[2] * sx + U[2] * sy - F[2] * 120];
-        let d = view.eye ? [view.f[0] * view.d + view.r[0] * sx, sy - view.eye[1], view.f[1] * view.d + view.r[1] * sx] : [F[0], F[1], F[2]], tr = 1, tg = 1, tb = 1, r = 0, g = 0, b = 0, first = true, seen = 1;
-        if (view.eye) { const l = Math.hypot(...d); for (let a = 0; a < 3; a++) d[a] = (d[a] || 1e-9) / l; }
+        const o = [R[0] * sx + U[0] * sy - F[0] * 120, R[1] * sx + U[1] * sy - F[1] * 120, R[2] * sx + U[2] * sy - F[2] * 120];
+        let d = [F[0], F[1], F[2]], tr = 1, tg = 1, tb = 1, r = 0, g = 0, b = 0, first = true, seen = 1;
         for (let depth = 0; depth < 5; depth++) {
           const hit = traverse(S, o[0], o[1], o[2], d[0], d[1], d[2], 1e6, false), t = S.t, hu = S.u, hv = S.v;
           const gh = traverse(G, o[0], o[1], o[2], d[0], d[1], d[2], hit < 0 ? 1e6 : t, false);
@@ -81,7 +80,6 @@ if (!isMainThread) {
           const m = mats[S.mat[hit]];
           if (first && m.ground) { seen = 0; break; }
           for (let a = 0; a < 3; a++) o[a] += d[a] * t;
-          if (first && view.eye) far[px] = Math.min(far[px], Math.hypot(o[0] - view.eye[0], o[1] - view.eye[1], o[2] - view.eye[2]));
           // Lamps are seen, but rooms get their light from the term below: chance hits only make sparkles.
           if (m.emit) { if (first) { r += tr * m.emit[0]; g += tg * m.emit[1]; b += tb * m.emit[2]; } if (first) { out[o10 + 4] += 1; out[o10 + 5] += 1; out[o10 + 6] += 1; } else if (m.wash) { r += tr * Math.min(2, m.emit[0]); g += tg * Math.min(1.3, m.emit[1]); b += tb * Math.min(0.7, m.emit[2]); } break; }
           const k = hit * 9, hw = 1 - hu - hv;
@@ -95,12 +93,12 @@ if (!isMainThread) {
           for (let a = 0; a < 3; a++) o[a] -= d[a] * 2e-3;
           if (m.gloss && rnd() < m.gloss) { const q = 2 * (d[0] * nx + d[1] * ny + d[2] * nz); d = [d[0] - q * nx, d[1] - q * ny, d[2] - q * nz]; tr *= 0.9; tg *= 0.68; tb *= 0.45; continue; }
           tr *= ar; tg *= ag; tb *= ab;
-          if (m.room) { const l = S.lamp[hit] * (0.5 + 0.5 * Math.max(0, ny)) ; r += tr * l * 1; g += tg * l * 0.8; b += tb * l * 0.58; }
+          if (m.room) { const l = LIT[0] * S.lamp[hit] * (0.5 + 0.5 * Math.max(0, ny)) ; r += tr * l * 1; g += tg * l * 0.8; b += tb * l * 0.58; }
           // Downlights under each terrace wash the soffit, and the slab edges catch the glow.
-          if (m.name === "soffit") { r += tr * 0.5; g += tg * 0.35; b += tb * 0.19; }
-          else if ((m.name === "stone" || m.name === "deck" || m.name === "plinth") && !S.lamp[hit]) { const l = m.name === "stone" ? 0.13 + 0.06 * noise(o[0] * 0.3, o[1] * 0.2, o[2] * 0.3) : 0.2; r += tr * l; g += tg * l * 0.76; b += tb * l * 0.5; }
+          if (m.name === "soffit") { r += tr * 0.5 * LIT[1]; g += tg * 0.35 * LIT[1]; b += tb * 0.19 * LIT[1]; }
+          else if ((m.name === "stone" || m.name === "deck" || m.name === "plinth") && !S.lamp[hit]) { const l = LIT[1] * (m.name === "stone" ? 0.13 + 0.06 * noise(o[0] * 0.3, o[1] * 0.2, o[2] * 0.3) : 0.2); r += tr * l; g += tg * l * 0.76; b += tb * l * 0.5; }
           // Small spotlights in the planters and under the garden trees.
-          if (m.leaf || m.name === "bark") { const l = (o[1] < 6 ? 1.5 * Math.exp(-Math.max(0, o[1] + 1) / 3) * (0.05 + 1.5 * Math.max(0, noise(o[0] * 0.3, 4, o[2] * 0.3) - 0.25)) : 0.2) * (0.6 - 0.4 * ny); r += tr * l; g += tg * l * 0.6; b += tb * l * 0.34; }
+          if (m.leaf || m.name === "bark") { const l = LIT[2] * (o[1] < 6 ? 1.5 * Math.exp(-Math.max(0, o[1] + 1) / 3) * (0.05 + 1.5 * Math.max(0, noise(o[0] * 0.3, 4, o[2] * 0.3) - 0.25)) : 0.2) * (0.6 - 0.4 * ny); r += tr * l; g += tg * l * 0.6; b += tb * l * 0.34; }
           // Leaves let some light through.
           let side = 1;
           let ndl = nx * sun[0] + ny * sun[1] + nz * sun[2];
@@ -125,7 +123,7 @@ if (!isMainThread) {
       for (const k of [0, 1, 2, 4, 5, 6, 7, 8, 9]) out[o10 + k] /= a;
       out[o10 + 3] /= spp;
     }
-    parentPort.postMessage({ frame: view.frame, y, out, far }, [out.buffer, far.buffer]);
+    parentPort.postMessage({ y, out }, [out.buffer]);
   }
   process.exit(0);
 }
@@ -271,7 +269,7 @@ function balcony(y, st) {
 function build(part) {
   const T = 0.4;
   for (let st = 0; st < STOREYS; st++) { const y = LOBBY + st * H; if (part === "base" && st > 1) break; slab(y, (i) => reach(i, st), T); rooms(y + T, H - T, st); balcony(y + T, st); }
-  if (part === "storeys" || part === "drone") {
+  if (part === "storeys") {
     // Roof: one more slab, a set-back pavilion, a pergola and a garden.
     const y = LOBBY + STOREYS * H;
     slab(y, (i) => reach(i, STOREYS)); balcony(y + T, STOREYS);
@@ -282,17 +280,11 @@ function build(part) {
     box(M.stone, 1.5, y + 4.3, -1, 3, 0.4, 1.6); for (let k = 0; k < 40; k++) box(M.bronze, -1.4 + k * 0.149, y + 4.9, 0.6, 0.02, 0.75, 0.05);
     for (let i = 4; i < N; i += 17) { const [px, pz] = at(i, -0.7); tree(px, y + T, pz, 2.4 + rnd() * 1.1, 1, 1100, 0.15); }
     for (let i = 0; i < N; i += 6) { const [px, pz] = at(i, 0.9); shrub(px, y + 0.9, pz, 0.45, 220, 0.13, 0.05); }
-  }
-  if (part !== "storeys") {
+  } else {
     lamp = 1.5;
     for (let i = 0; i < N; i++) { const [ax, az] = at(i, -1.4), [bx, bz] = at(i + 1, -1.4), n = OUT[i]; gpos.push(ax, 0, az, bx, 0, bz, bx, LOBBY, bz, ax, 0, az, bx, LOBBY, bz, ax, LOBBY, az); gnrm.push(n.nx, 0, n.nz, n.nx, 0, n.nz); const [ex, ez] = at(i, -5), [fx, fz] = at(i + 1, -5); quad(M.wood, [ex, 0, ez], [fx, 0, fz], [fx, LOBBY, fz], [ex, LOBBY, ez]); quad(M.ceil, [ax, LOBBY - 0.02, az], [bx, LOBBY - 0.02, bz], [fx, LOBBY - 0.02, fz], [ex, LOBBY - 0.02, ez]); if (i % 7 === 0) box(M.frame, ax, LOBBY / 2, az, 0.04, LOBBY / 2, 0.1, Math.atan2(n.nx, n.nz)); if (i % 14 === 0) { const [gx, gz] = at(i, -3); box(M.glow, gx, 4.3, gz, 0.22, 0.22, 0.22); } }
     lamp = 0;
     for (let i = 5; i < N; i += 21) { const [cx, cz] = at(i, 1.1); for (let k = 0; k < 20; k++) { const p = (q, r) => [cx + Math.cos((q * Math.PI) / 10) * r, cz + Math.sin((q * Math.PI) / 10) * r], a = p(k, 0.34), b = p(k + 1, 0.34), c = p(k + 1, 0.52), d = p(k, 0.52); quad(M.stone, [a[0], 0, a[1]], [b[0], 0, b[1]], [c[0], LOBBY, c[1]], [d[0], LOBBY, d[1]]); } }
-    if (part === "drone") {
-      // The city render brings the ground and its trees; the tower only needs its border planting.
-      for (let i = 0; i < N; i += 3) { const [x, z] = at(i, 4.6 + rnd() * 1.2); if (Math.abs(x) < 4 && z > 0) continue; shrub(x, 0.45, z, 0.55 + rnd() * 0.4, 260, 0.16, rnd() < 0.15 ? 0.1 : 0); }
-      return;
-    }
     box(M.plinth, 0, -0.5, 0, 17, 0.5, 12.5); box(M.stone, 0, -0.75, 13.4, 18, 0.12, 0.7);
     // Garden along the shore, laid out square to the camera: across, and towards it.
     const [ux, , uz] = CAM.axes[0], spot = (a, b) => [ux * a - uz * b, uz * a + ux * b];
@@ -317,17 +309,12 @@ const envW = 1024, envH = 512;
 // Night sky over a lit city: dark above, a warm band at the horizon, street light from below.
 const night = new Float32Array(envW * envH * 3);
 for (let y = 0; y < envH; y++) { const e = Math.cos(((y + 0.5) / envH) * Math.PI), g = e > 0 ? Math.exp(-e * 5) : 0.75 * Math.exp(e * 1.2); for (let x = 0; x < envW; x++) night.set([0.007 + 0.075 * g, 0.011 + 0.054 * g, 0.026 + 0.044 * g], (y * envW + x) * 3); }
+// Clear afternoon: pale at the horizon, deeper overhead, sunlit ground below.
+if (DAY) for (let y = 0; y < envH; y++) { const e = Math.cos(((y + 0.5) / envH) * Math.PI), g = e > 0 ? Math.exp(-e * 3) : 0; for (let x = 0; x < envW; x++) night.set(e > 0 ? [0.17 + 0.33 * g, 0.26 + 0.29 * g, 0.44 + 0.18 * g] : [0.15, 0.15, 0.14], (y * envW + x) * 3); }
 const env = { w: envW, h: envH, data: shared(night) };
 
-for (const part of DRONE ? ["drone"] : ["storeys", "base"]) {
+for (const part of ["storeys", "base"]) {
   if (only && only !== part) continue;
-  const views = [];
-  if (DRONE) {
-    // Same pixel grid as the city frames, cut to the columns the tower can reach.
-    const W = scale, per = W / (VIEW.x1 - VIEW.x0), c0 = Math.round((-30 - VIEW.x0) * per), c1 = Math.round((30 - VIEW.x0) * per), h = 2 * Math.round((W * (VIEW.y1 - VIEW.y0)) / (VIEW.x1 - VIEW.x0) / 2);
-    for (const k of process.argv[5] ? process.argv[5].split(",").map(Number) : Array.from({ length: KEYS }, (_, i) => i)) if (process.argv[5] || !existsSync(`.work/drone/tower-${k}.png`)) views.push({ ...droneView(k / KEYS), frame: k, w: c1 - c0, h, spp, scale: per, x0: VIEW.x0 + c0 / per, left: c0 });
-  } else { const v = CAM.views[part]; views.push({ ...v, axes: CAM.axes, spp, scale, w: Math.round((v.x1 - v.x0) * scale), h: Math.round((v.y1 - v.y0) * scale) }); }
-  if (!views.length) continue;
   const t0 = Date.now();
   for (const a of [pos, nrm, matOf, lampOf, gpos, gnrm]) a.length = 0;
   seed = 11; build(part);
@@ -336,21 +323,13 @@ for (const part of DRONE ? ["drone"] : ["storeys", "base"]) {
   s.order.forEach((o, i) => { for (let k = 0; k < 9; k++) n9[i * 9 + k] = nrm[o * 9 + k]; mm[i] = matOf[o]; ll[i] = lampOf[o]; });
   g.order.forEach((o, i) => { for (let k = 0; k < 3; k++) gn[i * 3 + k] = gnrm[o * 3 + k]; });
   const scene = { nodes: shared(s.nodes), tri: shared(s.tri), nrm: shared(n9), mat: shared(mm), lamp: shared(ll) }, glass = { nodes: shared(g.nodes), tri: shared(g.tri), nrm: shared(gn) };
-  const { w, h } = views[0], T = +(process.env.THREADS ?? 3), open = new Map(), saves = [];
+  const v = CAM.views[part], w = Math.round((v.x1 - v.x0) * scale), h = Math.round((v.y1 - v.y0) * scale);
+  const buf = new Float32Array(w * h * 10), T = +(process.env.THREADS ?? 3);
+  const rowSets = Array.from({ length: T }, (_, t) => Array.from({ length: h }, (_, y) => y).filter((y) => y % T === t));
   console.log(part, matOf.length, "triangles", `${w}x${h}`, "built in", ((Date.now() - t0) / 1000).toFixed(1));
-  await Promise.all(Array.from({ length: T }, (_, n) => new Promise((ok, no) => {
-    const k = new Worker(new URL(import.meta.url), { workerData: { scene, glass, env, mats: MAT, sun: SUN, sunE: SUN_E, views, of: T, n } });
-    k.on("message", ({ frame, y, out, far }) => {
-      if (!open.has(frame)) open.set(frame, { buf: new Float32Array(w * h * 10), depth: new Float32Array(w * h), left: h });
-      const o = open.get(frame); o.buf.set(out, y * w * 10); o.depth.set(far, y * w);
-      if (!--o.left) { open.delete(frame); saves.push(finish(o, views.find((v) => v.frame === frame))); }
-    });
-    k.on("error", no); k.on("exit", ok);
-  })));
-  await Promise.all(saves);
+  await Promise.all(rowSets.map((rows, n) => new Promise((ok, no) => { const k = new Worker(new URL(import.meta.url), { workerData: { lit: LIT, scene, glass, env, mats: MAT, sun: SUN, sunE: SUN_E, view: { w, spp, scale, x0: v.x0, y1: v.y1, axes: CAM.axes }, rows, n } }); k.on("message", ({ y, out }) => buf.set(out, y * w * 10)); k.on("error", no); k.on("exit", ok); })));
 
-  /** Smooth the light, not the detail: divide out surface colour, filter where surfaces agree, multiply back. */
-  async function finish({ buf, depth }, view) {
+  // Smooth the light, not the detail: divide out surface colour, filter where surfaces agree, multiply back.
   let lit = new Float32Array(w * h * 3);
   for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) lit[i * 3 + k] = buf[i * 10 + k] / (buf[i * 10 + 4 + k] + 0.02);
   for (const step of [1, 2]) {
@@ -371,10 +350,7 @@ for (const part of DRONE ? ["drone"] : ["storeys", "base"]) {
   const px = Buffer.alloc(w * h * 4);
   const tone = (c) => { c = Math.max(0, c); const m = c < 0.6 ? c : 0.6 + 0.4 * (1 - Math.exp(-(c - 0.6) / 0.4)); return 255 * m ** (1 / 2.2); };
   for (let i = 0; i < w * h; i++) { for (let k = 0; k < 3; k++) px[i * 4 + k] = tone(1.5 * lit[i * 3 + k] * (buf[i * 10 + 4 + k] + 0.02)); px[i * 4 + 3] = 255 * buf[i * 10 + 3]; }
-  const name = DRONE ? `.work/drone/tower-${view.frame}` : `.work/tower/${part}`;
-  if (DRONE) await writeFile(`${name}.f32`, Buffer.from(depth.buffer));
-  else await writeFile(`${name}.json`, JSON.stringify({ scale, spp, w, h, ...CAM.views[part] }));
-  await sharp(px, { raw: { width: w, height: h, channels: 4 } }).png().toFile(`${name}.png`);
-  console.log(part, view.frame ?? "", "done in", ((Date.now() - t0) / 1000).toFixed(0), "s");
-  }
+  await sharp(px, { raw: { width: w, height: h, channels: 4 } }).png().toFile(`.work/tower/${part}${TAIL}.png`);
+  await writeFile(`.work/tower/${part}${TAIL}.json`, JSON.stringify({ scale, spp, w, h, ...v }));
+  console.log(part, "done in", ((Date.now() - t0) / 1000).toFixed(0), "s");
 }

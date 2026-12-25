@@ -4,7 +4,7 @@ A demonstration property site: a 22-storey tower where every floor opens into a 
 
 Next.js, React Three Fiber, Tailwind CSS. The tower is an original path-traced render (`scripts/render-tower.mjs`), set in a generated city (`scripts/render-city.mjs`) and assembled by `scripts/make-hero.mjs`. Interior light is baked by `scripts/bake.mjs`.
 
-The drone view is a film, so it costs the 3D engine nothing. To rebuild it: `node scripts/render-city.mjs drone night 1600 4`, `node scripts/render-tower.mjs 14 1600 drone`, then `node scripts/make-drone.mjs`. The first two resume where they stopped; the last needs FFmpeg.
+The hero photograph exists by night and by day. For the day version set `TIME=day`, then run `node scripts/render-city.mjs hero day 3200 9`, `node scripts/render-tower.mjs 30 32` and `node scripts/make-hero.mjs`.
 
 ## Run
 

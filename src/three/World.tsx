@@ -16,15 +16,15 @@ const TOP = (38 * Math.PI) / 180, BOTTOM = (-58 * Math.PI) / 180; // what public
 function viewMaterial(linear: boolean) {
   return new ShaderMaterial({
     side: BackSide, depthWrite: false, fog: false, toneMapped: false,
-    uniforms: { map: { value: null }, dim: { value: 1 } },
+    uniforms: { map: { value: null }, dim: { value: 1 }, deep: { value: new Color(0.045, 0.055, 0.085) } },
     vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position.z = gl_Position.w * .99999; }",
     fragmentShader: `
-      varying vec3 vP; uniform sampler2D map; uniform float dim;
+      varying vec3 vP; uniform sampler2D map; uniform float dim; uniform vec3 deep;
       void main(){
         vec3 d = normalize(vP);
         vec2 uv = vec2(fract(atan(d.x, d.z) / 6.2831853), clamp((${TOP.toFixed(5)} - asin(d.y)) / ${(TOP - BOTTOM).toFixed(5)}, .001, .999));
         // The picture stops 58 degrees down; sink into shade before its edge.
-        vec3 c = mix(texture2D(map, uv).rgb, vec3(.045, .055, .085), 1. - smoothstep(-.98, -.72, asin(d.y))) * dim;
+        vec3 c = mix(texture2D(map, uv).rgb, deep, 1. - smoothstep(-.98, -.72, asin(d.y))) * dim;
         gl_FragColor = vec4(${linear ? "pow(c, vec3(2.2)) * 1.5" : "c"}, 1.);
       }`,
   });
@@ -83,6 +83,8 @@ export function Atmosphere() {
     hemi.current!.intensity = evening ? 0.62 : 1.7;
     // Seen from above, the streets stay quiet behind the plan.
     (view.material as ShaderMaterial).uniforms.dim.value = mode === "walk" ? 1 : evening ? 0.42 : 0.8;
+    if (evening) (view.material as ShaderMaterial).uniforms.deep.value.setRGB(0.045, 0.055, 0.085);
+    else (view.material as ShaderMaterial).uniforms.deep.value.setRGB(0.36, 0.4, 0.42);
     sun.color.set("#fff0d4");
     // At night there is no sun to shade, so its shadow lookups are dropped altogether.
     sun.visible = !evening;

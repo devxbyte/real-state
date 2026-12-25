@@ -46,17 +46,23 @@ button:not(:disabled), select, summary { cursor: pointer; }
 
   /* The photograph always shows the whole tower; --c is where the tower stands in it. */
   .stage { --h: max(100svh, calc(100vw / var(--ar))); --w: calc(var(--h) * var(--ar)); position: absolute; width: var(--w); height: var(--h); left: clamp(100vw - var(--w), 63vw - var(--w) * var(--c), 0px); top: calc((100svh - var(--h)) * 0.42); transform-origin: 0 0; transition-property: transform; transition-timing-function: cubic-bezier(0.62, 0.02, 0.2, 1); }
-  /* The film shares the photograph's frame. */
-  .drone { position: absolute; z-index: 10; left: 1.25rem; bottom: 1.25rem; display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; padding-right: 5rem; animation: rise 1s var(--ease-out) 0.8s backwards; }
-  .drone span { text-shadow: 0 1px 12px rgb(22 26 49 / 0.9); }
-  @media (min-width: 768px) { .drone { left: 2.5rem; bottom: 2rem; padding-right: 0; } }
+  /* Night to day: a hairline with a small sun on it, quiet until it is reached for. */
+  .daylight { filter: drop-shadow(0 0 5px rgb(22 26 49 / 0.75)); position: absolute; z-index: 10; left: 1.25rem; bottom: 1.1rem; display: flex; align-items: center; gap: 0.8rem; color: #fff; font-weight: 500; opacity: 0.6; transition: opacity 0.25s, color 0.5s; animation: rise 1s var(--ease-out) 0.8s backwards; }
+  .daylight:hover, .daylight:focus-within { opacity: 1; }
+  .daylight input { appearance: none; width: 9.5rem; height: 2.75rem; background: linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat; color: inherit; cursor: grab; border-radius: 0.4rem; }
+  .daylight input:active { cursor: grabbing; }
+  .daylight input::-webkit-slider-thumb { appearance: none; width: 0.85rem; height: 0.85rem; border-radius: 50%; background: currentColor; transition: scale 0.2s; }
+  .daylight input::-moz-range-thumb { width: 0.85rem; height: 0.85rem; border: 0; border-radius: 50%; background: currentColor; }
+  .daylight input:hover::-webkit-slider-thumb { scale: 1.25; }
+  @media (min-width: 768px) { .daylight { left: 2.5rem; bottom: 1.8rem; } .daylight input { width: 13rem; } }
   .tile { mask: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent), linear-gradient(transparent, #000 8%, #000 92%, transparent); mask-composite: intersect; }
   .storey { position: absolute; pointer-events: none; opacity: 0; transition: opacity 0.28s; border-block: 1.5px solid #fff; background: rgb(207 46 88 / 0.34); box-shadow: 0 0 0 1.5px rgb(207 46 88 / 0.9), 0 0 38px 4px rgb(207 46 88 / 0.45); }
   .storey[data-lit] { opacity: 1; transition-duration: 0.08s; }
   .storey-tag { position: absolute; transform: translateY(-50%); white-space: nowrap; color: #fff; background: rgb(22 26 49 / 0.82); border-radius: 0.6rem; padding: 0.7rem 1rem 0.6rem; pointer-events: none; }
   @media (max-width: 767px), (max-aspect-ratio: 99/100) {
-    .stage { --h: 80svh; left: calc(38vw - var(--w) * var(--c)); top: 20svh; }
-    .stage > img:first-child, .stage > .film { mask: linear-gradient(transparent, #000 9%); }
+    /* Tower left of centre, but never so far that the picture stops short of the right edge. */
+    .stage { --h: max(80svh, calc(100vw / var(--ar))); left: max(38vw - var(--w) * var(--c), 100vw - var(--w)); top: calc(100svh - var(--h)); }
+    .stage > .shot { mask: linear-gradient(transparent, #000 9%); }
     .storey-tag { display: none; }
   }
 }
@@ -69,6 +75,7 @@ button:not(:disabled), select, summary { cursor: pointer; }
   .hero-pic { animation: settle 1.8s var(--ease-out) backwards; translate: 0 calc(var(--p, 0) * 7rem); will-change: translate; }
   .hero-copy { will-change: translate, opacity; translate: 0 calc(var(--p, 0) * -9rem); opacity: calc(1 - var(--p, 0) * 1.6); }
   .hero-shade { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(70% 75% at 0 42%, rgb(22 26 49 / 0.82), rgb(22 26 49 / 0.5) 45%, transparent 75%); }
+  .hero-haze { background: radial-gradient(62% 70% at 0 42%, rgb(206 221 242 / 0.8), rgb(206 221 242 / 0.5) 45%, transparent 75%); }
   @media (max-width: 767px), (max-aspect-ratio: 99/100) { .hero-shade { display: none; } }
   .hero-copy .line > span { animation: lift 1.1s var(--ease-out) 0.15s backwards; }
   .hero-copy .line + .line > span { animation-delay: 0.28s; }

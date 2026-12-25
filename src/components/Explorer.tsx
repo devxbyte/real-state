@@ -57,24 +57,25 @@ export function Explorer({ units }: { units: Unit[] }) {
 
 function TowerView() {
   const dive = useStore((s) => s.dive);
-  const drone = useStore((s) => s.drone);
-  const aside = `transition-opacity duration-500 ${drone ? "opacity-0" : ""}`;
+  const day = useStore((s) => s.day);
+  const tint = `transition-colors duration-500 ${day > 0.5 ? "text-ink" : "text-white"}`;
   return (
     <div className={`transition-opacity duration-300 ${dive ? "pointer-events-none opacity-0" : ""}`}>
-      <div className={`pointer-events-none ${aside}`}><div className="hero-shade" /></div>
-      <header className="text-white pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-9 px-5 pt-5 *:pointer-events-auto md:px-10 md:pt-7">
+      <div className="hero-shade" style={{ opacity: 1 - day }} />
+      <div className="hero-shade hero-haze" style={{ opacity: day }} />
+      <header className={`${tint} pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-9 px-5 pt-5 *:pointer-events-auto md:px-10 md:pt-7`}>
         <a href="#top" className="display text-2xl">Savan <span lang="hi" className="ml-1 font-normal">सावन</span></a>
         <nav aria-label="Page" className="!pointer-events-none flex flex-1 items-center gap-6 pt-0.5 font-medium *:pointer-events-auto">
           <a className="link hidden md:block" href="#homes">Homes</a>
           <a className="link hidden md:block" href="#terraces">Terraces</a>
           <a className="link hidden md:block" href="#prices">Prices</a>
-          <a className="btn btn-main ml-auto" href="#visit">Book a visit</a>
+          <a className="btn btn-line ml-auto" href="#visit">Book a visit</a>
         </nav>
       </header>
-      <div className={`pointer-events-none ${aside}`}><div className="hero-copy text-white pointer-events-none absolute inset-x-0 top-[5.4rem] px-5 md:px-10 beside:top-[19svh]">
+      <div className={`hero-copy ${tint} pointer-events-none absolute inset-x-0 top-[5.4rem] px-5 md:px-10 beside:top-[19svh]`}>
         <h1 className="display text-[clamp(2.3rem,6.4vw,6.6rem)]"><span className="line"><span>Every floor</span></span>{" "}<span className="line"><span>is a garden</span></span></h1>
         <p className="rise mt-6 hidden max-w-[26rem] text-xl leading-snug beside:block">Savan is a 22-storey tower in the middle of Jaipur. Pick a floor on the building to see its plan, its prices and its furnished rooms.</p>
-      </div></div>
+      </div>
       <FloorScale />
     </div>
   );
@@ -111,7 +112,7 @@ function FloorPanel() {
     <>
       <div className="absolute left-4 top-4 z-10 flex flex-wrap gap-2 md:left-10 md:top-7">
         <button type="button" onClick={close} className="btn btn-ink">Back to tower</button>
-        <LightSwitch evening={evening} onChange={(v) => set({ evening: v })} />
+        <LightSwitch evening={evening} onChange={(v) => set({ evening: v, day: v ? 0 : 1 })} />
       </div>
       <aside aria-label={`Floor ${floor}`} className="absolute inset-x-0 bottom-0 z-10 max-h-[56svh] overflow-y-auto rounded-t-2xl bg-chalk p-5 md:inset-y-5 md:left-auto md:right-5 md:max-h-none md:w-[27.5rem] md:rounded-2xl md:p-6">
         <div className="flex items-center justify-between">
@@ -193,7 +194,7 @@ function WalkPanel() {
     <>
       <div className="absolute left-4 top-4 z-10 flex flex-wrap gap-2 md:left-8 md:top-7">
         <button type="button" onClick={close} className="btn btn-ink">Leave flat {unit.id}</button>
-        <LightSwitch evening={evening} onChange={(v) => set({ evening: v })} />
+        <LightSwitch evening={evening} onChange={(v) => set({ evening: v, day: v ? 0 : 1 })} />
       </div>
       <p className={`pointer-events-none absolute left-1/2 top-24 w-max max-w-[88vw] -translate-x-1/2 rounded-md bg-ink px-4 pb-2 pt-2.5 text-center text-white transition-opacity duration-500 md:top-8 ${hint ? "opacity-100" : "opacity-0"}`}>
         <span className="hidden md:inline">Drag to look, click the floor to walk, or use W A S D</span><span className="md:hidden">Drag to look, tap the floor to walk</span>

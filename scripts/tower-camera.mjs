@@ -19,12 +19,3 @@ export const CAM = {
 const D = 170, HM = 110, W = HM * 1.848, AT = 0.685;
 const f = [-Math.sin(yaw), -Math.cos(yaw)], r = [Math.cos(yaw), -Math.sin(yaw)];
 export const VIEW = { eye: [-f[0] * D, 14, -f[1] * D], f, r, d: D, x0: -AT * W, x1: (1 - AT) * W, y0: -13, y1: HM - 13, at: AT };
-
-/** The drone's circuit: one lap at constant distance, climbing from the street to above the rooftops and back. */
-export const KEYS = 60;
-const ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
-export function droneView(turn) {
-  const a = yaw + turn * 2 * Math.PI, side = Math.min(turn, 1 - turn), up = 14 + 50 * ease(side / 0.16);
-  const f = [-Math.sin(a), -Math.cos(a)], r = [Math.cos(a), -Math.sin(a)];
-  return { ...VIEW, eye: [-f[0] * D, up, -f[1] * D], f, r };
-}

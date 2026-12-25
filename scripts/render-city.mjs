@@ -2,18 +2,15 @@
  * Draws the city around the tower: the hero backdrop and the views from the windows.
  *
  *   node scripts/render-city.mjs hero|low|high night|day [width] [samples]
- *   node scripts/render-city.mjs drone night [width] [samples] [frames, e.g. 0,15,30]
  *
  * Streets, blocks and buildings are generated from a seed, then ray cast. Windows show
  * rooms behind the glass, wet roads mirror the lights, and distance fades into city glow.
- * Writes .work/city/<view>-<time>.png, and for the drone .work/drone/city-<frame>.png with
- * its distances and a mask of whatever stands in front of the tower.
+ * Writes .work/city/<view>-<time>.png.
  */
 import { Worker, isMainThread, workerData, parentPort } from "node:worker_threads";
-import { mkdir, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import sharp from "sharp";
-import { droneView, KEYS, VIEW } from "./tower-camera.mjs";
+import { VIEW } from "./tower-camera.mjs";
 
 const S = 14; // floats per primitive: kind, cx, cz, cos, sin, hx, hz, y0, y1, building, r, g, b, extra
 const B = 12; // floats per building: seed, style, storey, bay, glass, r, g, b, lit, x, z, shops
@@ -25,7 +22,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 
 /* ---------- worker: rays ---------- */
 if (!isMainThread) {
-  const { prim, bld, nodes, order, xs, zs, night, views, n: worker, of } = workerData;
+  const { prim, bld, nodes, order, xs, zs, night, view, rows, n: worker } = workerData;
   let seed = 7919 * (worker + 1);
   const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const noise = (x, y, z) => { const a = Math.floor(x), b = Math.floor(y), c = Math.floor(z); let u = x - a, v = y - b, w = z - c; u *= u * (3 - 2 * u); v *= v * (3 - 2 * v); w *= w * (3 - 2 * w); const l = (p, q, t) => p + (q - p) * t; return l(l(l(hash(a, b, c), hash(a + 1, b, c), u), l(hash(a, b + 1, c), hash(a + 1, b + 1, c), u), v), l(l(hash(a, b, c + 1), hash(a + 1, b, c + 1), u), l(hash(a, b + 1, c + 1), hash(a + 1, b + 1, c + 1), u), v), w); };
@@ -158,7 +155,6 @@ if (!isMainThread) {
     o[0] = g0 + fr * r * 0.9; o[1] = g1 + fr * r; o[2] = g2 + fr * r * 1.2;
   }
 
-  let view, first = 0; // the frame in hand, and how far its primary ray went
   let front = 0; // samples that land on something standing before our plot
   const buf = [0, 0, 0], sk = [0, 0, 0];
   function radiance(ox, oy, oz, dx, dy, dz, o, depth) {
@@ -167,8 +163,7 @@ if (!isMainThread) {
     if (!hit && tg > 7000) { sky(dx, 0.001, dz, o); return; }
     const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
     let r = 0, g = 0, b = 0;
-    if (!depth) first = t;
-    if (hit && !depth && (view.drone ? (x - ox) * view.f[0] + (z - oz) * view.f[1] < view.d - 17 : z > 26.5)) front++;
+    if (hit && !depth && z > 26.5) front++;
     if (hit) {
       const p = H.i * S, kind = prim[p];
       if (kind === LAMP) { const k = night ? 1 : prim[p + 13] === 5 ? 0 : 0.12; r = prim[p + 10] * k; g = prim[p + 11] * k; b = prim[p + 12] * k; if (!night && prim[p + 13] !== 5) { r += 0.3; g += 0.3; b += 0.3; } }
@@ -214,25 +209,23 @@ if (!isMainThread) {
     o[0] = r * T + sk[0] * (1 - T); o[1] = g * T + sk[1] * (1 - T); o[2] = b * T + sk[2] * (1 - T);
   }
 
-  const c = [0, 0, 0];
-  for (view of views) for (let y = worker; y < view.h; y += of) {
-    const G = Math.round(Math.sqrt(view.spp)), out = new Float32Array(view.w * 3), mask = new Uint8Array(view.w), far = new Float32Array(view.w);
+  const c = [0, 0, 0], G = Math.round(Math.sqrt(view.spp));
+  for (const y of rows) {
+    const out = new Float32Array(view.w * 3), mask = new Uint8Array(view.w);
     for (let x = 0; x < view.w; x++) {
-      front = 0; let close = 9000;
+      front = 0;
       for (let s = 0; s < G * G; s++) {
         const fx = (x + ((s % G) + rnd()) / G) / view.w, fy = (y + (Math.floor(s / G) + rnd()) / G) / view.h;
         let dx, dy, dz;
         if (view.pano) { const az = fx * 2 * Math.PI, el = view.top + (view.bottom - view.top) * fy; dx = Math.sin(az) * Math.cos(el); dy = Math.sin(el); dz = Math.cos(az) * Math.cos(el); }
         else { const a = view.x0 + (view.x1 - view.x0) * fx, h = view.y1 + (view.y0 - view.y1) * fy - view.eye[1]; dx = view.f[0] * view.d + view.r[0] * a; dy = h; dz = view.f[1] * view.d + view.r[1] * a; const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l; }
-        first = 9000;
         radiance(view.eye[0], view.eye[1], view.eye[2], dx || 1e-9, dy || 1e-9, dz || 1e-9, c, 0);
-        close = Math.min(close, first);
         for (let k = 0; k < 3; k++) out[x * 3 + k] += Math.min(c[k], 3.2);
       }
       for (let k = 0; k < 3; k++) out[x * 3 + k] /= G * G;
-      mask[x] = (255 * front) / (G * G); far[x] = close;
+      mask[x] = (255 * front) / (G * G);
     }
-    parentPort.postMessage({ frame: view.frame, y, out, mask, far }, [out.buffer, far.buffer]);
+    parentPort.postMessage({ y, out, mask }, [out.buffer]);
   }
   process.exit(0);
 }
@@ -313,21 +306,22 @@ for (const [list, isX] of [[X, true], [Z, false]]) for (const [p, w] of list) {
     if (d < 520 && rnd() < 0.62) { const t = q + 13 + (rnd() - 0.5) * 6; tree(isX ? o : t, isX ? t : o, 5 + rnd() * 2.5, 2 + rnd() * 1.1); }
   }
   // Red going one way, white the other. Traffic keeps left.
-  if (process.argv[3] === "day") continue;
+  const trails = process.argv[3] !== "day"; // left out by day but still counted, so trees stand in the same places
   const lanes = w > 10 ? [2.6, 5.8] : [2]; for (const l of lanes) for (const side of [-1, 1]) {
-    let q = -far; while (q < far) { const len = 14 + rnd() * (w > 10 ? 70 : 30), gap = (w > 10 ? 22 : 60) + rnd() * (w > 10 ? 90 : 170), o = p + side * l + (rnd() - 0.5) * 0.5, white = isX ? side > 0 : side < 0; for (const e of [-0.62, 0.62]) { const m = q + len / 2, [x, z] = isX ? [o + e, m] : [m, o + e], th = 0.045, k = 0.5 + rnd() * 0.7; put(LAMP, x, z, isX ? th : len / 2, isX ? len / 2 : th, 0.62, 0.71, { rgb: (white ? [2.6, 2.3, 1.9] : [2.4, 0.16, 0.07]).map((v) => v * k), x: 5 }); } q += len + gap; }
+    let q = -far; while (q < far) { const len = 14 + rnd() * (w > 10 ? 70 : 30), gap = (w > 10 ? 22 : 60) + rnd() * (w > 10 ? 90 : 170), o = p + side * l + (rnd() - 0.5) * 0.5, white = isX ? side > 0 : side < 0; for (const e of [-0.62, 0.62]) { const m = q + len / 2, [x, z] = isX ? [o + e, m] : [m, o + e], th = 0.045, k = 0.5 + rnd() * 0.7; if (trails) put(LAMP, x, z, isX ? th : len / 2, isX ? len / 2 : th, 0.62, 0.71, { rgb: (white ? [2.6, 2.3, 1.9] : [2.4, 0.16, 0.07]).map((v) => v * k), x: 5 }); } q += len + gap; }
   }
 }
 // Cars: parked along the kerbs, and on the move by day.
 const time0 = process.argv[3] ?? "night";
+let seed2 = 77; const rnd2 = () => { seed2 = (seed2 * 16807) % 2147483647; return seed2 / 2147483647; };
 for (const [list, isX] of [[X, true], [Z, false]]) for (const [p, w] of list) {
   if (Math.abs(p) > 430) continue;
-  const car = (o, q) => { const [x, z] = isX ? [o, q] : [q, o], c = pick([[0.75, 0.75, 0.75], [0.7, 0.7, 0.7], [0.08, 0.08, 0.09], [0.35, 0.05, 0.04], [0.1, 0.16, 0.3], [0.4, 0.4, 0.42], [0.72, 0.6, 0.1]]), b = (l, h, y0, y1, rgb) => put(PLAIN, x, z, isX ? h : l, isX ? l : h, y0, y1, { rgb }); b(2.05, 0.85, 0.28, 0.86, c); b(1.15, 0.74, 0.86, 1.38, [0.05, 0.06, 0.07]); b(1, 0.72, 1.38, 1.44, c); };
+  const car = (o, q, moving) => { const [x, z] = isX ? [o, q] : [q, o], paints = [[0.75, 0.75, 0.75], [0.7, 0.7, 0.7], [0.08, 0.08, 0.09], [0.35, 0.05, 0.04], [0.1, 0.16, 0.3], [0.4, 0.4, 0.42], [0.72, 0.6, 0.1]], c = moving ? paints[Math.floor(rnd2() * paints.length)] : pick(paints), b = (l, h, y0, y1, rgb) => put(PLAIN, x, z, isX ? h : l, isX ? l : h, y0, y1, { rgb }); b(2.05, 0.85, 0.28, 0.86, c); b(1.15, 0.74, 0.86, 1.38, [0.05, 0.06, 0.07]); b(1, 0.72, 1.38, 1.44, c); };
   const cross = isX ? Z : X, clear = (q) => cross.every(([c, v]) => Math.abs(q - c) > v + 4);
   for (let q = -430; q < 430; q += 6.4) for (const side of [-1, 1]) {
     if (rnd() < 0.34 && clear(q)) car(p + side * (w - 4.1), q);
-    if (time0 === "day" && w > 10 && rnd() < 0.3) car(p + side * (rnd() < 0.5 ? 2.6 : 5.6), q + rnd() * 3);
-    if (time0 === "day" && w < 10 && rnd() < 0.05) car(p + side * 1.6, q);
+    if (time0 === "day" && w > 10 && rnd2() < 0.3) car(p + side * (rnd2() < 0.5 ? 2.6 : 5.6), q + rnd2() * 3, true);
+    if (time0 === "day" && w < 10 && rnd2() < 0.05) car(p + side * 1.6, q, true);
   }
 }
 // Stand-in for our tower, seen only in reflections and shadows.
@@ -346,45 +340,30 @@ function buildNodes() {
   rec(0, n); return { nodes: new Float64Array(out), order };
 }
 
-const [, , which = "hero", time = "night", width = "1600", spp = "4", list] = process.argv, night = time === "night", t0 = Date.now();
+const [, , which = "hero", time = "night", width = "1600", spp = "4"] = process.argv, night = time === "night", t0 = Date.now();
 const tree0 = buildNodes(), share = (a) => { const b = new a.constructor(new SharedArrayBuffer(a.byteLength)); b.set(a); return b; };
-const w = +width, framed = { w, h: 2 * Math.round((w * (VIEW.y1 - VIEW.y0)) / (VIEW.x1 - VIEW.x0) / 2), spp: +spp }, views = [];
-if (which === "hero") views.push({ ...VIEW, ...framed });
-else if (which === "drone") for (const k of list ? list.split(",").map(Number) : Array.from({ length: KEYS }, (_, i) => i)) { if (list || !existsSync(`.work/drone/city-${k}.png`)) views.push({ ...droneView(k / KEYS), ...framed, drone: true, frame: k }); }
-else { const top = (38 * Math.PI) / 180, bottom = (-58 * Math.PI) / 180; views.push({ pano: true, eye: [0.01, which === "low" ? 19 : 58, 0.01], top, bottom, w, h: Math.round((w * (top - bottom)) / (2 * Math.PI)), spp: +spp }); }
-if (!views.length) process.exit(0);
-const h = views[0].h, T = +(process.env.THREADS ?? 4), open = new Map();
-console.log(which, time, P.length / S, "parts", BL.length / B, "buildings", `${w}x${h}`);
-await mkdir(which === "drone" ? ".work/drone" : ".work/city", { recursive: true });
-const data = { prim: share(Float32Array.from(P)), bld: share(Float32Array.from(BL)), nodes: share(tree0.nodes), order: share(tree0.order), xs, zs, night, views, of: T };
-const saves = [];
-await Promise.all(Array.from({ length: T }, (_, n) => new Promise((ok, no) => {
-  const k = new Worker(new URL(import.meta.url), { workerData: { ...data, n } });
-  k.on("message", ({ frame, y, out, mask, far }) => {
-    if (!open.has(frame)) open.set(frame, { acc: new Float32Array(w * h * 3), before: Buffer.alloc(w * h), depth: new Float32Array(w * h), left: h });
-    const o = open.get(frame); o.acc.set(out, y * w * 3); o.before.set(mask, y * w); o.depth.set(far, y * w);
-    if (!--o.left) { open.delete(frame); saves.push(finish(o, frame)); }
-  });
-  k.on("error", no); k.on("exit", ok);
-})));
-await Promise.all(saves);
+const W = +width; let view;
+if (which === "hero") view = { ...VIEW, w: W, h: Math.round((W * (VIEW.y1 - VIEW.y0)) / (VIEW.x1 - VIEW.x0)) };
+else { const top = (38 * Math.PI) / 180, bottom = (-58 * Math.PI) / 180; view = { pano: true, eye: [0.01, which === "low" ? 19 : 58, 0.01], top, bottom, w: W, h: Math.round((W * (top - bottom)) / (2 * Math.PI)) }; }
+view.spp = +spp;
+console.log(which, time, P.length / S, "parts", BL.length / B, "buildings", `${view.w}x${view.h}`);
+const { w, h } = view, acc = new Float32Array(w * h * 3), before = Buffer.alloc(w * h), T = +(process.env.THREADS ?? 4);
+const data = { prim: share(Float32Array.from(P)), bld: share(Float32Array.from(BL)), nodes: share(tree0.nodes), order: share(tree0.order), xs, zs, night, view };
+await Promise.all(Array.from({ length: T }, (_, n) => new Promise((ok, no) => { const rows = []; for (let y = n; y < h; y += T) rows.push(y); const k = new Worker(new URL(import.meta.url), { workerData: { ...data, rows, n } }); k.on("message", ({ y, out, mask }) => { acc.set(out, y * w * 3); before.set(mask, y * w); }); k.on("error", no); k.on("exit", ok); })));
 
-/** Lens glow, then a film-like curve. */
-async function finish({ acc, before, depth }, frame) {
-  const wrap = !!views[0].pano;
-  function blur(src, r) {
-    let a = src; for (let pass = 0; pass < 2; pass++) for (const [stride, count, lines, jump, loop] of [[1, w, h, w, wrap], [w, h, w, 1, false]]) {
-      const o = new Float32Array(a.length), k = 1 / (2 * r + 1); const ix = (i) => (loop ? ((i % count) + count) % count : Math.min(count - 1, Math.max(0, i)));
-      for (let l = 0; l < lines; l++) for (let c = 0; c < 3; c++) { const base = l * jump; let s = 0; for (let i = -r; i <= r; i++) s += a[(base + ix(i) * stride) * 3 + c]; for (let i = 0; i < count; i++) { o[(base + i * stride) * 3 + c] = s * k; s += a[(base + ix(i + r + 1) * stride) * 3 + c] - a[(base + ix(i - r) * stride) * 3 + c]; } }
-      a = o;
-    } return a;
-  }
-  if (night) { const hot = acc.map((v) => Math.max(0, v - 0.35)); const g1 = blur(hot, Math.max(1, Math.round(w / 1100))), g2 = blur(hot, Math.round(w / 190)); for (let i = 0; i < acc.length; i++) acc[i] += g1[i] * 0.4 + g2[i] * 0.42; }
-  const px = Buffer.alloc(w * h * 3), gain = night ? 1.5 : 1;
-  for (let i = 0; i < acc.length; i++) { const c = Math.max(0, acc[i] * gain), m = c < 0.55 ? c : 0.55 + 0.45 * (1 - Math.exp(-(c - 0.55) / 0.45)); px[i] = 255 * m ** (1 / 2.2); }
-  const name = which === "drone" ? `.work/drone/city-${frame}` : `.work/city/${which}-${time}`;
-  if (which === "drone") await writeFile(`${name}.f32`, Buffer.from(depth.buffer));
-  if (which !== "low" && which !== "high") await sharp(before, { raw: { width: w, height: h, channels: 1 } }).png().toFile(which === "drone" ? `${name}-front.png` : ".work/city/hero-front.png");
-  await sharp(px, { raw: { width: w, height: h, channels: 3 } }).png().toFile(`${name}.png`);
-  console.log("done", frame ?? "", ((Date.now() - t0) / 1000).toFixed(0), "s");
+/* Lens glow, then a film-like curve. */
+const wrap = !!view.pano;
+function blur(src, r) {
+  let a = src; for (let pass = 0; pass < 2; pass++) for (const [stride, count, lines, jump, loop] of [[1, w, h, w, wrap], [w, h, w, 1, false]]) {
+    const o = new Float32Array(a.length), k = 1 / (2 * r + 1); const ix = (i) => (loop ? ((i % count) + count) % count : Math.min(count - 1, Math.max(0, i)));
+    for (let l = 0; l < lines; l++) for (let c = 0; c < 3; c++) { const base = l * jump; let s = 0; for (let i = -r; i <= r; i++) s += a[(base + ix(i) * stride) * 3 + c]; for (let i = 0; i < count; i++) { o[(base + i * stride) * 3 + c] = s * k; s += a[(base + ix(i + r + 1) * stride) * 3 + c] - a[(base + ix(i - r) * stride) * 3 + c]; } }
+    a = o;
+  } return a;
 }
+if (night) { const hot = acc.map((v) => Math.max(0, v - 0.35)); const g1 = blur(hot, Math.max(1, Math.round(w / 1100))), g2 = blur(hot, Math.round(w / 190)); for (let i = 0; i < acc.length; i++) acc[i] += g1[i] * 0.4 + g2[i] * 0.42; }
+const px = Buffer.alloc(w * h * 3), gain = night ? 1.5 : 1;
+for (let i = 0; i < acc.length; i++) { const c = Math.max(0, acc[i] * gain), m = c < 0.55 ? c : 0.55 + 0.45 * (1 - Math.exp(-(c - 0.55) / 0.45)); px[i] = 255 * m ** (1 / 2.2); }
+await mkdir(".work/city", { recursive: true });
+await sharp(px, { raw: { width: w, height: h, channels: 3 } }).png().toFile(`.work/city/${which}-${time}.png`);
+if (which === "hero") await sharp(before, { raw: { width: w, height: h, channels: 1 } }).png().toFile(`.work/city/hero-front${night ? "" : "-day"}.png`);
+console.log("done in", ((Date.now() - t0) / 1000).toFixed(0), "s");
