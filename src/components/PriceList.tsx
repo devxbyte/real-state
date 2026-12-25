@@ -35,13 +35,13 @@ export function PriceList({ units }: { units: Unit[] }) {
           </div>
           {rows.length ? (
             <table className="figures mt-6 w-full text-left">
-              <thead><tr className="border-b-2 border-ink [&>th]:py-2 [&>th]:pr-3 [&>th]:font-semibold"><th>Flat</th><th>Home</th><th className="hidden md:table-cell">Faces</th><th className="hidden sm:table-cell">Carpet</th><th>Price</th>{!onlyOpen && <th className="hidden sm:table-cell">Status</th>}<th><span className="sr-only">Open</span></th></tr></thead>
+              <thead><tr className="border-b-2 border-mist [&>th]:py-2 [&>th]:pr-3 [&>th]:font-semibold"><th>Flat</th><th>Home</th><th className="hidden md:table-cell">Faces</th><th className="hidden sm:table-cell">Carpet</th><th>Price</th>{!onlyOpen && <th className="hidden sm:table-cell">Status</th>}<th><span className="sr-only">Open</span></th></tr></thead>
               <tbody>
                 {shown.map((u, i) => (
-                  <tr key={u.id} style={{ "--i": i % LIMIT } as CSSProperties} className={`row border-b border-mist [&>td]:py-2.5 [&>td]:pr-3 ${u.status === "sold" ? "text-slate" : ""}`}>
+                  <tr key={u.id} style={{ "--i": i % LIMIT } as CSSProperties} className={`row border-b border-white/15 [&>td]:py-2.5 [&>td]:pr-3 ${u.status === "sold" ? "text-[#9aa2c4]" : ""}`}>
                     <td className="font-semibold">{u.id}</td><td className="narrow md:[font-stretch:100%]">{PLANS[u.plan].name}</td><td className="hidden md:table-cell">{u.facing}</td><td className="hidden whitespace-nowrap sm:table-cell">{u.carpet.toLocaleString("en-IN")} sq ft</td><td className="whitespace-nowrap font-medium">{formatPrice(u.price)}</td>
                     {!onlyOpen && <td className="hidden sm:table-cell"><Status status={u.status} /></td>}
-                    <td className="text-right"><button type="button" className="rounded-md px-2 pb-1 pt-1.5 font-semibold text-leaf underline-offset-4 hover:underline" onClick={() => openFloor(u.floor, u.id)} aria-label={`View flat ${u.id} in the tower`}>View</button></td>
+                    <td className="text-right"><button type="button" className="rounded-md px-2 pb-1 pt-1.5 font-semibold text-lamp underline-offset-4 hover:underline" onClick={() => openFloor(u.floor, u.id)} aria-label={`View flat ${u.id} in the tower`}>View</button></td>
                   </tr>
                 ))}
               </tbody>

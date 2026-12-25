@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { CEILING, type Item, type Plan } from "../data/plans.ts";
 import { getWalls } from "./walls.ts";
+import { paintUv } from "./palette.ts";
+import { bookStack, coved, fitOut, FITTINGS, tableSettings, vaseStem, worktop } from "./fittings.ts";
 
 /** Raw mesh data as produced by scripts/fetch-assets.mjs. */
 export interface ModelPart {
@@ -35,6 +37,7 @@ export class Collector {
     return m;
   }
   raw(mat: string, p: MeshData) {
+    if (mat[0] === "#") { const [a, b] = paintUv(mat); this.raw("paint", { ...p, uv: Array.from({ length: (p.position.length / 3) * 2 }, (_, i) => (i % 2 ? b : a)) }); return; }
     const m = this.target(mat);
     const base = m.position.length / 3;
     for (let i = 0; i < p.position.length; i += 3) {
@@ -230,6 +233,8 @@ const KINDS: Record<string, Build> = {
     c.box("brass", 0.14, 0.012, 0.012, 0, 0.3, 0.195);
     c.cyl("ceramic", 0.05, 0.075, 0.2, 0.08, 0.5, -0.05);
     c.cyl("shade", 0.1, 0.14, 0.2, 0.08, 0.72, -0.05, 20);
+    bookStack(c, -0.1, 0.5, 0.05, 2, 0.4);
+    c.soft("#101113", 0.07, 0.008, 0.145, 0.06, 0.5, 0.11, 0.003, 1);
   },
   wardrobe(c, { w = 2 }) {
     const h = 2.5;
@@ -251,10 +256,14 @@ const KINDS: Record<string, Build> = {
     KINDS.counterBase(c, i);
     const w = i.w ?? 2;
     c.box("marble-slab", w, 0.6, 0.02, 0, 0.9, -0.29);
-    const n = Math.max(2, Math.round(w / 0.55));
-    c.box("oak", w, 0.72, 0.32, 0, 1.52, -0.14);
-    for (let k = 0; k < n; k++) c.box("oak", w / n - 0.008, 0.72, 0.018, -w / 2 + (w / n) * (k + 0.5), 1.52, 0.028);
-    c.box("glow", w - 0.1, 0.008, 0.02, 0, 1.508, -0.02);
+    worktop(c, w);
+    for (const [a, b] of [[-w / 2, w * 0.2 - 0.32], [w * 0.2 + 0.32, w / 2]]) {
+      if (b - a < 0.15) continue;
+      const m = Math.max(1, Math.round((b - a) / 0.5)), mid = (a + b) / 2;
+      c.box("oak", b - a, 0.9, 0.32, mid, 1.52, -0.14);
+      for (let k = 0; k < m; k++) { c.box("oak", (b - a) / m - 0.008, 0.9, 0.018, a + ((b - a) / m) * (k + 0.5), 1.52, 0.028); c.box("brass", 0.1, 0.01, 0.016, a + ((b - a) / m) * (k + 0.5), 1.54, 0.042); }
+      c.box("glow", b - a - 0.06, 0.008, 0.02, mid, 1.508, -0.02);
+    }
     c.box("black", 0.6, 0.012, 0.48, w * 0.2, 0.9, 0.01);
     c.box("steel", 0.55, 0.01, 0.4, -w * 0.25, 0.897, 0.02);
     c.cyl("steel", 0.012, 0.012, 0.3, -w * 0.25, 0.9, -0.22, 8);
@@ -276,12 +285,15 @@ const KINDS: Record<string, Build> = {
     c.soft("steel", 0.74, 1.95, 0.68, 0, 0.02, 0, 0.012, 1);
     c.box("black", 0.006, 1.88, 0.004, 0, 0.05, 0.34);
     for (const s of [-1, 1]) c.box("black", 0.02, 0.7, 0.03, s * 0.04, 0.75, 0.355);
+    c.box("#101113", 0.15, 0.24, 0.006, -0.2, 1.12, 0.342); c.box("glow", 0.06, 0.012, 0.004, -0.2, 1.31, 0.346);
+    for (const [x, y, t] of [[0.18, 1.5, "#e3b23c"], [0.26, 1.44, "#a8322b"], [0.2, 1.36, "#efe3cd"]] as const) c.box(t, 0.055, 0.07, 0.004, x, y, 0.342);
   },
   diningTable(c, { w = 1.8, d = 0.95 }) {
     c.soft("marble-slab", w, 0.035, d, 0, 0.72, 0, 0.016, 2);
     for (const s of [-1, 1]) {
       c.cyl("walnut", 0.17, 0.23, 0.72, s * (w / 2 - 0.42), 0, 0, 32);
     }
+    tableSettings(c, w, 0.755);
   },
   chair(c) {
     c.cloth("fabric-linen", 0.5, 0.1, 0.47, 0, 0.4, 0.02, 0.048, 0.003, 0.09);
@@ -297,7 +309,13 @@ const KINDS: Record<string, Build> = {
     c.soft("oak", w, 0.035, 0.68, 0, 0.715, 0, 0.01, 1);
     c.box("lacquer", 0.42, 0.5, 0.56, w / 2 - 0.26, 0.2, 0);
     for (const x of [-1, 1]) for (const z of [-1, 1]) c.box("black", 0.025, 0.715, 0.025, x * (w / 2 - 0.04), 0, z * 0.29);
-    c.soft("steel", 0.34, 0.014, 0.24, 0, 0.75, -0.08, 0.006, 1);
+    // Monitor, keyboard and the usual clutter. The wall is on the far (+z) side.
+    c.soft("#101113", 0.62, 0.37, 0.022, 0, 0.86, 0.2, 0.008, 1);
+    c.geo("screen", new PlaneGeometry(0.6, 0.35).rotateY(Math.PI), 0, 1.045, 0.188, false);
+    c.box("steel", 0.05, 0.16, 0.02, 0, 0.75, 0.22); c.box("steel", 0.2, 0.01, 0.15, 0, 0.75, 0.21);
+    c.soft("#dcd9d2", 0.36, 0.014, 0.12, 0, 0.75, -0.1, 0.005, 1); c.soft("#dcd9d2", 0.055, 0.02, 0.09, -0.26, 0.75, -0.1, 0.009, 1);
+    c.cyl("ceramic", 0.036, 0.032, 0.085, w * 0.24, 0.75, -0.05);
+    c.cyl("#23564b", 0.036, 0.036, 0.1, w * 0.36, 0.75, 0.2); for (let k = 0; k < 4; k++) c.cyl(["#a8322b", "#1f2f4d", "#e3b23c", "#101113"][k], 0.004, 0.004, 0.16, w * 0.36 + (k - 1.5) * 0.012, 0.76, 0.2 + (k % 2) * 0.012, 6);
   },
   shelf(c, { w = 1.8 }) {
     const h = 2.2;
@@ -328,6 +346,8 @@ const KINDS: Record<string, Build> = {
     for (const x of [-1, 1]) for (const z of [-1, 1]) c.box("brass", 0.02, 0.62, 0.02, x * (w / 2 - 0.05), 0, z * 0.13);
     c.cyl("ceramic", 0.03, 0.09, 0.26, -w * 0.28, 0.82, 0);
     c.cyl("brass", 0.12, 0.08, 0.05, w * 0.22, 0.82, 0);
+    vaseStem(c, -w * 0.08, 0.82, 0.02);
+    for (let k = 0; k < 3; k++) c.box("brass", 0.03, 0.005, 0.012, w * 0.22 + (k - 1) * 0.03, 0.87, 0.01 * k);
   },
   mirror(c, { w = 0.8, h = 1.1 }) {
     c.box("brass", w + 0.04, h + 0.04, 0.02, 0, -h / 2 - 0.02, 0.01);
@@ -355,12 +375,18 @@ const KINDS: Record<string, Build> = {
     c.box("brass", 0.02, 0.02, 0.14, 0, 1.05, -0.14);
     c.box("mirror", w * 0.9, 0.95, 0.015, 0, 1.15, -0.235);
     c.box("glow", w * 0.86, 0.012, 0.02, 0, 2.11, -0.23);
+    c.cyl("#23564b", 0.03, 0.03, 0.13, w * 0.36, 0.83, -0.1); c.cyl("brass", 0.008, 0.008, 0.04, w * 0.36, 0.96, -0.1, 8);
+    c.cyl("#c98f86", 0.026, 0.026, 0.1, w * 0.36, 0.83, 0.02);
+    c.cyl("ceramic", 0.034, 0.03, 0.09, -w * 0.38, 0.83, -0.12); c.cyl("#2f5f86", 0.004, 0.004, 0.17, -w * 0.38, 0.84, -0.12, 6); c.cyl("#d9822b", 0.004, 0.004, 0.16, -w * 0.38 + 0.014, 0.84, -0.11, 6);
+    c.cloth("sheet", 0.2, 0.06, 0.16, -w * 0.38, 0.83, 0.08, 0.025, 0.003, 0.05);
   },
   wc(c) {
     c.soft("ceramic", 0.36, 0.3, 0.52, 0, 0.12, 0.04, 0.12, 4);
     c.soft("ceramic", 0.37, 0.035, 0.5, 0, 0.42, 0.05, 0.016, 2);
     c.box("lacquer", 0.6, 1.15, 0.14, 0, 0, -0.27);
     c.box("steel", 0.22, 0.14, 0.01, 0, 0.9, -0.195);
+    c.geo("sheet", new CylinderGeometry(0.052, 0.052, 0.1, 18).rotateZ(Math.PI / 2), 0.38, 0.72, -0.2); c.box("brass", 0.13, 0.01, 0.01, 0.38, 0.72, -0.2);
+    c.cyl("steel", 0.012, 0.016, 0.12, -0.24, 0.55, -0.17, 10);
   },
   shower(c, { w = 1, d = 1 }) {
     c.box("stone", w, 0.03, d, 0, 0, 0);
@@ -406,8 +432,13 @@ function curtains(c: Collector, plan: Plan) {
     if (o.kind !== "slider" && !(o.kind === "window" && (o.sill ?? 0) < 1)) continue;
     const inward = plan.facade.find((f) => f.axis === o.axis && f.at === o.at)?.out ?? 1;
     const w = 0.5;
+    const mid = (o.from + o.to) / 2, inside = o.at - inward * 0.4;
+    const room = plan.rooms.find((q) => (o.axis === "x" ? mid > q.x0 && mid < q.x1 && inside > q.z0 && inside < q.z1 : inside > q.x0 && inside < q.x1 && mid > q.z0 && mid < q.z1));
+    const H = room && coved(room) ? CEILING - 0.14 : CEILING - 0.05;
+    if (o.axis === "x") c.place(mid, 0, o.at - inward * 0.22, 0); else c.place(o.at - inward * 0.22, 0, mid, 90);
+    c.box("brass", o.to - o.from + 0.35, 0.018, 0.018, 0, H, 0);
     for (const [end, s] of [[o.from, 1], [o.to, -1]] as const) {
-      const g = new PlaneGeometry(w, CEILING - 0.05, 26, 8);
+      const g = new PlaneGeometry(w, H - 0.02, 26, 8);
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) / w) * Math.PI * 9 + Math.sin(p.getY(i) * 1.7) * 0.35) * (0.03 - p.getY(i) * 0.006));
       g.computeVertexNormals();
@@ -415,7 +446,7 @@ function curtains(c: Collector, plan: Plan) {
       const across = o.at - inward * 0.22;
       if (o.axis === "x") c.place(along, 0, across, 0);
       else c.place(across, 0, along, 90);
-      c.geo("curtain", g, 0, (CEILING - 0.05) / 2 + 0.02, 0);
+      c.geo("curtain", g, 0, (H - 0.02) / 2 + 0.02, 0);
     }
   }
 }
@@ -462,6 +493,9 @@ function doorLeaves(c: Collector, plan: Plan) {
   }
 }
 
+/** Scanned objects that arrive larger or smaller than wanted. */
+const SCALE: Record<string, number> = { tea: 0.48, laptop: 0.55, vaseBrass: 0.6, basket: 1.25, elephant: 1.3, chess: 0.75 };
+
 export function buildFurniture(plan: Plan, models: Record<string, ModelPart[]>) {
   const c = new Collector();
   for (const i of plan.items) {
@@ -471,11 +505,21 @@ export function buildFurniture(plan: Plan, models: Record<string, ModelPart[]>) 
     else c.place(i.x, y, i.z, i.r ?? 0);
     // Pendants are hung a little smaller than modelled, clear of head height.
     if (model && i.k === "pendant") for (const part of model) c.raw(part.name, { ...part, position: part.position.map((p, n) => (n % 3 === 1 ? PENDANT_TOP - (PENDANT_TOP - p) * 0.66 : p * 0.66)) });
-    else if (model) for (const part of model) c.raw(part.name, part);
+    else if (model) for (const part of model) c.raw(part.name, SCALE[i.k] ? { ...part, position: part.position.map((p) => p * SCALE[i.k]) } : part);
     else if (KINDS[i.k]) KINDS[i.k](c, i);
+    else if (FITTINGS[i.k]) FITTINGS[i.k](c, i);
     else throw new Error(`Unknown furniture: ${i.k}`);
   }
+  // Lit bulbs in the pendants, fruit in the bowls.
+  for (const i of plan.items) {
+    if (i.k === "pendant") { c.place(i.x, 0, i.z); c.cyl("glow", 0.045, 0.06, 0.05, 0, CEILING - PENDANT_TOP + 0.565, 0, 16); }
+    if (i.k === "bowl") for (const [k, dx, dz, dy] of [["apple", 0.05, 0.03, 0.03], ["pomegranate", -0.06, 0.02, 0.03], ["apple", 0, -0.07, 0.03], ["apple", -0.01, 0.0, 0.085]] as const) {
+      c.place(i.x + dx, (i.y ?? 0) + dy, i.z + dz, dx * 900);
+      for (const part of models[k] ?? []) c.raw(part.name, { ...part, position: part.position.map((p) => p * 0.8) });
+    }
+  }
   curtains(c, plan);
+  fitOut(c, plan);
   skirting(c, plan);
   doorLeaves(c, plan);
   return c.meshes;

@@ -9,7 +9,7 @@ const config: NextConfig = {
     return [
       { source: "/flats/:path*", headers: longLived },
       { source: "/tex/:path*", headers: longLived },
-      { source: "/tower/:path*", headers: longLived },
+      { source: "/skyline/:path*", headers: longLived },
       {
         source: "/:path*",
         headers: [

@@ -4,7 +4,7 @@ import { Component, useEffect, useRef, useState, type CSSProperties, type ReactN
 import { PLANS, roomArea } from "@/data/plans";
 import { FLOORS, formatPrice, planOfFloor, toWorld, type Unit } from "@/data/tower";
 import { pose, useStore, walkTo } from "@/lib/store";
-import { FlatDrawing } from "./Naksha";
+import { CoreDrawing, FlatDrawing } from "./Naksha";
 import { TowerPhoto } from "./TowerPhoto";
 import { Status } from "./Status";
 import { useProgress } from "./motion";
@@ -57,9 +57,12 @@ export function Explorer({ units }: { units: Unit[] }) {
 
 function TowerView() {
   const dive = useStore((s) => s.dive);
+  const drone = useStore((s) => s.drone);
+  const aside = `transition-opacity duration-500 ${drone ? "opacity-0" : ""}`;
   return (
     <div className={`transition-opacity duration-300 ${dive ? "pointer-events-none opacity-0" : ""}`}>
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-9 px-5 pt-5 *:pointer-events-auto md:px-10 md:pt-7">
+      <div className={`pointer-events-none ${aside}`}><div className="hero-shade" /></div>
+      <header className="text-white pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-9 px-5 pt-5 *:pointer-events-auto md:px-10 md:pt-7">
         <a href="#top" className="display text-2xl">Savan <span lang="hi" className="ml-1 font-normal">सावन</span></a>
         <nav aria-label="Page" className="!pointer-events-none flex flex-1 items-center gap-6 pt-0.5 font-medium *:pointer-events-auto">
           <a className="link hidden md:block" href="#homes">Homes</a>
@@ -68,10 +71,10 @@ function TowerView() {
           <a className="btn btn-main ml-auto" href="#visit">Book a visit</a>
         </nav>
       </header>
-      <div className="hero-copy pointer-events-none absolute inset-x-0 top-[5.4rem] px-5 md:px-10 beside:top-[19svh]">
+      <div className={`pointer-events-none ${aside}`}><div className="hero-copy text-white pointer-events-none absolute inset-x-0 top-[5.4rem] px-5 md:px-10 beside:top-[19svh]">
         <h1 className="display text-[clamp(2.3rem,6.4vw,6.6rem)]"><span className="line"><span>Every floor</span></span>{" "}<span className="line"><span>is a garden</span></span></h1>
-        <p className="rise mt-6 hidden max-w-[26rem] text-xl leading-snug beside:block">Savan is a 22-storey tower on the lake at Udaipur. Pick a floor on the building to see its plan, its prices and its furnished rooms.</p>
-      </div>
+        <p className="rise mt-6 hidden max-w-[26rem] text-xl leading-snug beside:block">Savan is a 22-storey tower in the middle of Jaipur. Pick a floor on the building to see its plan, its prices and its furnished rooms.</p>
+      </div></div>
       <FloorScale />
     </div>
   );
@@ -119,7 +122,7 @@ function FloorPanel() {
           </div>
         </div>
         <svg viewBox="-16.6 -10.6 33.2 21.2" className="mt-4 w-full rounded-lg bg-mist/60" role="group" aria-label={`Plan of floor ${floor}`}>
-          {unit.plan !== "penthouse" && <g fill="none" stroke="#86a99d" strokeWidth=".06"><rect x="-2.9" y="-8" width="5.8" height="16" fill="#e6efea" />{[-1, 1].map((s) => <path key={s} d={`M${s * 2.85} -1.1H${s * 1}V1.1H${s * 2.85}ZM${s * 2.85} -1.1L${s} 1.1M${s} -1.1L${s * 2.85} 1.1`} />)}{Array.from({ length: 9 }, (_, i) => <path key={i} d={`M-2.6 ${-7.4 + i * 0.27}H2.6`} />)}</g>}
+          <CoreDrawing id={unit.plan} k={1.35} />
           {onFloor.map((u) => {
             const c = toWorld(u.place, PLANS[u.plan].width / 2, PLANS[u.plan].depth / 2);
             const chosen = u.id === unit.id;
@@ -128,7 +131,7 @@ function FloorPanel() {
                 onClick={() => set({ unit: u.id })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); set({ unit: u.id }); } }}>
                 <FlatDrawing plan={PLANS[u.plan]} place={u.place} labels={false} dim={!chosen} k={1.5} />
                 <rect x={Math.min(toWorld(u.place, 0, 0)[0], toWorld(u.place, PLANS[u.plan].width, 0)[0])} y={Math.min(toWorld(u.place, 0, 0)[1], toWorld(u.place, 0, PLANS[u.plan].depth)[1])} width={PLANS[u.plan].width} height={PLANS[u.plan].depth} fill="transparent" stroke={chosen ? "#cf2e58" : "none"} strokeWidth=".28" />
-                <g transform={`translate(${c[0]} ${c[1]})`}><rect x="-2.1" y="-1" width="4.2" height="2" rx=".4" fill={chosen ? "#cf2e58" : "#10362f"} /><text y=".5" textAnchor="middle" fontSize="1.35" fontWeight="700" fill="#fff">{u.id}</text></g>
+                <g transform={`translate(${c[0]} ${c[1]})`}><rect x="-2.1" y="-1" width="4.2" height="2" rx=".4" fill={chosen ? "#cf2e58" : "#1a2040"} /><text y=".5" textAnchor="middle" fontSize="1.35" fontWeight="700" fill="#fff">{u.id}</text></g>
               </g>
             );
           })}
@@ -143,7 +146,7 @@ function FloorPanel() {
           <button type="button" className="btn btn-line" onClick={() => { set({ enquiryUnit: unit.id, mode: "tower", dive: null }); setTimeout(() => document.getElementById("visit")?.scrollIntoView(), 60); }}>Book a visit</button>
         </div>
         <dl className="figures mt-5 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
-          {[["Carpet area", `${unit.carpet.toLocaleString("en-IN")} sq ft`], ["Terrace", `${unit.balcony} sq ft`], ["Faces", unit.facing], ["Position", unit.position]].map(([k, v]) => <div key={k} className="contents"><dt className="text-slate">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}
+          {[["Carpet area", `${unit.carpet.toLocaleString("en-IN")} sq ft`], ["Terrace", `${unit.balcony} sq ft`], ["Faces", unit.facing], ["Position", unit.position], ["Shared core", "2 lifts, 1 stair"]].map(([k, v]) => <div key={k} className="contents"><dt className="text-slate">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}
         </dl>
         <h4 className="mt-5 font-semibold">Room sizes</h4>
         <dl className="figures mt-1 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
@@ -158,7 +161,7 @@ const Chevron = ({ down }: { down?: boolean }) => <svg viewBox="0 0 16 16" class
 function LightSwitch({ evening, onChange }: { evening: boolean; onChange: (v: boolean) => void }) {
   return (
     <div role="group" aria-label="Light" className="flex rounded-lg bg-ink p-1 text-white">
-      {[["Day", false], ["Evening", true]].map(([l, v]) => (
+      {[["Day", false], ["Night", true]].map(([l, v]) => (
         <button key={String(l)} type="button" aria-pressed={evening === v} onClick={() => onChange(v as boolean)} className={`rounded-md px-4 pb-1 pt-1.5 font-semibold transition-colors ${evening === v ? "bg-white text-ink" : "hover:bg-white/12"}`}>{l}</button>
       ))}
     </div>
@@ -184,7 +187,7 @@ function WalkPanel() {
   const [x0, x1] = [Math.min(corners[0][0], corners[1][0]), Math.max(corners[0][0], corners[1][0])];
   const [z0, z1] = [Math.min(corners[0][1], corners[1][1]), Math.max(corners[0][1], corners[1][1])];
   const stops = plan.rooms.filter((r) => !["passage", "core"].includes(r.kind) && r.id !== "foyer");
-  const go = (x: number, z: number) => { walkTo.current?.(x, z); setHint(false); };
+  const go = (x: number, z: number) => { walkTo.current?.(x, z, true); setHint(false); };
   const here = plan.rooms.find((r) => r.name === room);
   return (
     <>
@@ -203,6 +206,7 @@ function WalkPanel() {
         {map && (
           <>
             <svg viewBox={`${x0 - 0.5} ${z0 - 0.5} ${x1 - x0 + 1} ${z1 - z0 + 1}`} className={`mt-2 ${plan.id === "penthouse" ? "h-36 md:h-52" : plan.id === "3bhk" ? "h-44 md:h-80" : "h-36 md:h-64"}`} aria-label="Plan. Select a room to walk there.">
+              {plan.id === "penthouse" && <CoreDrawing id="penthouse" k={1.2} />}
               <FlatDrawing plan={plan} place={unit.place} active={here?.id} k={plan.id === "penthouse" ? 1.35 : 1} onRoom={(r) => go((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2)} />
               <g ref={marker} pointerEvents="none"><path d="M0 0L-1.5 2.6A3 3 0 0 0 1.5 2.6Z" fill="#cf2e58" opacity=".4" /><circle r=".33" fill="#cf2e58" stroke="#fff" strokeWidth=".11" /></g>
             </svg>

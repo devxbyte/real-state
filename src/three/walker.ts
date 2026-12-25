@@ -7,6 +7,7 @@ const FOOT: Record<string, (i: Item) => [number, number]> = {
   desk: (i) => [i.w ?? 1.6, 0.68], shelf: (i) => [i.w ?? 1.8, 0.32], console: (i) => [i.w ?? 1.2, 0.34], sideboard: () => [2.4, 0.5], bathtub: (i) => [i.w ?? 1.6, 0.8],
   vanity: (i) => [i.w ?? 1.2, 0.5], wc: () => [0.4, 0.6], shower: (i) => [i.w ?? 1, i.d ?? 1], coffeeRound: () => [1.2, 1.2], coffeeRect: () => [0.6, 1.2],
   lounge: () => [0.8, 0.8], plant: () => [0.45, 0.45], planter: (i) => [i.w ?? 1.2, 0.36], outdoorSet: () => [0.75, 1.7], chair: () => [0.46, 0.5], stool: () => [0.38, 0.36], side: () => [0.5, 0.45], rug: (i) => [i.w ?? 2, i.d ?? 3], tv: (i) => [i.w ?? 1.4, 0.06],
+  pooja: (i) => [i.w ?? 0.8, 0.4], shoeRack: (i) => [i.w ?? 0.8, 0.32], dressing: (i) => [i.w ?? 1, 0.42], bench: (i) => [i.w ?? 1.3, 0.42], floorLamp: () => [0.3, 0.3], washer: () => [0.6, 0.6], ottoman: () => [0.88, 0.62], basket: () => [0.4, 0.4],
 };
 export function footprint(i: Item): [number, number] | null {
   return FOOT[i.k]?.(i) ?? null;
@@ -29,6 +30,8 @@ export class Walker {
     this.plan = plan;
     this.rects = getBlockers(plan);
     for (const i of plan.items) {
+      // Things standing on other furniture are already covered by it.
+      if (i.y && i.k !== "tv") continue;
       if (i.k === "rug" || i.k === "tv") continue;
       const f = footprint(i);
       if (!f) continue;
@@ -65,6 +68,51 @@ export class Walker {
         const d = (i * STEP - x) ** 2 + (j * STEP - z) ** 2;
         if (d < bd) { bd = d; best = [i * STEP, j * STEP]; }
       }
+    return best;
+  }
+  /** The best place in a room to stand and which way to face, so arriving shows the room and not a wall. */
+  view(x: number, z: number): { x: number; z: number; heading: number } | null {
+    const at = (r: { x0: number; z0: number; x1: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+    const b = this.plan.balconies.find(at) ?? this.plan.rooms.find(at);
+    if (!b) return null;
+    const see: [number, number, number][] = []; // x, z, worth
+    for (const i of this.plan.items) {
+      if (i.x < b.x0 - 0.2 || i.x > b.x1 + 0.2 || i.z < b.z0 - 0.2 || i.z > b.z1 + 0.2 || i.k === "rug") continue;
+      const f = footprint(i);
+      see.push([i.x, i.z, i.k === "tv" || i.k === "art" || i.k === "mirror" ? 1 : f && !i.y ? 0.35 + Math.min(2.6, f[0] * f[1]) * 0.8 : 0.12]);
+    }
+    // Tall things that would fill the frame from close by: lamps, cupboards and open door leaves.
+    const tall: [number, number][] = this.plan.items.filter((i) => ["floorLamp", "wardrobe", "shelf", "fridge", "plant", "pooja"].includes(i.k)).map((i) => [i.x, i.z]);
+    for (const o of this.plan.openings) {
+      if (o.kind === "door") {
+        const hinge = o.hinge === "to" ? o.to : o.from, side = o.swing ?? 1;
+        for (const t of [0.15, 0.45, 0.8]) tall.push(o.axis === "x" ? [hinge, o.at + side * t] : [o.at + side * t, hinge]);
+      }
+      if (o.kind !== "window" && o.kind !== "slider") continue;
+      const m = (o.from + o.to) / 2, [px, pz] = o.axis === "x" ? [m, o.at] : [o.at, m];
+      if (px >= b.x0 - 0.1 && px <= b.x1 + 0.1 && pz >= b.z0 - 0.1 && pz <= b.z1 + 0.1) see.push([px, pz, 0.7]);
+    }
+    let best: { x: number; z: number; heading: number } | null = null, top = -1e9;
+    for (let j = 0; j < this.nz; j++) for (let i = 0; i < this.nx; i++) {
+      const [px, pz] = [i * STEP, j * STEP];
+      if (!this.free[j * this.nx + i] || px < b.x0 + 0.25 || px > b.x1 - 0.25 || pz < b.z0 + 0.25 || pz > b.z1 - 0.25) continue;
+      for (let k = 0; k < 24; k++) {
+        const h = (k * Math.PI) / 12, [sx, sz] = [Math.sin(h), Math.cos(h)];
+        // Open floor ahead, up to the walls of the room.
+        const ahead = Math.min(sx > 0.01 ? (b.x1 - px) / sx : sx < -0.01 ? (b.x0 - px) / sx : 99, sz > 0.01 ? (b.z1 - pz) / sz : sz < -0.01 ? (b.z0 - pz) / sz : 99, 6);
+        let score = ahead * 0.32;
+        for (const [qx, qz, w] of see) {
+          const d = Math.hypot(qx - px, qz - pz), c = ((qx - px) * sx + (qz - pz) * sz) / (d || 1);
+          if (c > 0.76) score += w * (c - 0.45) * Math.min(1, d / 1.7) * (d > 5 ? 5 / d : 1);
+          if (d < 0.95 && c > 0.5 && w > 0.3) score -= 0.5;
+        }
+        for (const [qx, qz] of tall) {
+          const d = Math.hypot(qx - px, qz - pz);
+          if (d < 1.7 && ((qx - px) * sx + (qz - pz) * sz) / (d || 1) > 0.62) score -= 1.1 * (1.9 - d);
+        }
+        if (score > top) { top = score; best = { x: px, z: pz, heading: h }; }
+      }
+    }
     return best;
   }
   /** Moves by (dx, dz), sliding along whatever it touches. */

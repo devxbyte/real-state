@@ -16,7 +16,7 @@ export default async function Admin() {
   const count = (s: UnitStatus) => units.filter((u) => u.status === s);
   const when = (s: string) => new Date(`${s.replace(" ", "T")}Z`).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
   return (
-    <main className="mx-auto max-w-6xl px-5 py-10">
+    <main className="min-h-svh bg-chalk"><div className="mx-auto max-w-6xl px-5 py-10">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="display text-4xl">Sales desk</h1>
         <div className="flex gap-2"><a className="btn btn-line" href="/">View site</a><form action={logout}><button className="btn btn-ink">Sign out</button></form></div>
@@ -46,6 +46,6 @@ export default async function Admin() {
           ))}
         </ul>
       </section>
-    </main>
+    </div></main>
   );
 }

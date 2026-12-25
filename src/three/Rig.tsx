@@ -9,9 +9,12 @@ import { held, pose, useStore, walkTo } from "@/lib/store";
 import { flatReady } from "./Flats";
 import { Walker } from "./walker";
 import { onTexture, reveal } from "./materials";
+import { loadFlat, type Flat } from "./flat";
 
 const EYE = 1.58;
 const rad = MathUtils.degToRad;
+/** Drawing scales: sharpest when still, stepping down while moving if the machine cannot keep up. */
+const STEPS = [1.5, 1.25, 1, 0.85, 0.7, 0.58];
 /** One camera: looks down into the opened storey, then walks a flat. */
 export function Rig() {
   const { gl, camera, size, invalidate } = useThree();
@@ -25,8 +28,10 @@ export function Rig() {
     yaw: 0, yawTo: 0, pitch: 0.05, pitchTo: 0, dist: 60, distTo: 60, target: new Vector3(), targetTo: new Vector3(),
     fov: 34, shift: 0, shiftY: 0, ready: false, since: 0, fresh: true,
     // Walking, in tower coordinates.
-    x: 0, z: 0, look: 0, tilt: 0, lookTo: 0, tiltTo: 0, path: [] as [number, number][], arrived: false, bob: 0, face: false,
+    x: 0, z: 0, look: 0, tilt: 0, lookTo: 0, tiltTo: 0, path: [] as [number, number][], arrived: false, bob: 0, face: false, end: null as number | null,
   }).current;
+  const pace = useRef({ step: -1, slow: 0, quick: 0, moving: false, timer: 0, at: 0, cell: -2 }).current;
+  const flat = useRef<Flat | null>(null);
   const walker = useMemo(() => (unit ? new Walker(PLANS[unit.plan]) : null), [unit]);
   const wallRects = useMemo(() => (unit ? getBlockers(PLANS[unit.plan]) : []), [unit]);
   const live = useRef<{ unit: Unit | null; walker: Walker | null }>({ unit, walker });
@@ -75,18 +80,22 @@ export function Rig() {
     r.ready = false;
     if (mode !== "tower") {
       let on = true;
-      flatReady(floor).then(() => { if (on) { r.ready = true; invalidate(); } }, () => {});
+      flat.current = null;
+      pace.cell = -2;
+      flatReady(floor).then((f) => { if (on) { flat.current = f; r.ready = true; invalidate(); } }, () => {});
       invalidate();
       return () => { on = false; };
     }
     invalidate();
-  }, [mode, floor, unit, size, r, cam, invalidate, ring, reduce]);
+  }, [mode, floor, unit, size, r, cam, invalidate, ring, reduce, pace]);
 
   useEffect(() => {
-    walkTo.current = (x, z) => {
+    walkTo.current = (x, z, room) => {
       const { unit, walker } = live.current;
       if (!unit || !walker) return;
-      r.path = walker.path(toLocal(unit.place, r.x, r.z), [x, z]).map(([a, b]) => toWorld(unit.place, a, b));
+      const v = room ? walker.view(x, z) : null;
+      r.end = v && Math.atan2(Math.sin(v.heading) * unit.place.sx, Math.cos(v.heading) * unit.place.sz);
+      r.path = walker.path(toLocal(unit.place, r.x, r.z), v ? [v.x, v.z] : [x, z]).map(([a, b]) => toWorld(unit.place, a, b));
       r.face = true;
       invalidate();
     };
@@ -248,6 +257,7 @@ export function Rig() {
     } else if (unit && walker) {
       const pl = unit.place;
       let moving = 0;
+      const turnTo = (h: number) => { r.lookTo = r.look + MathUtils.euclideanModulo(h - r.look + Math.PI, Math.PI * 2) - Math.PI; };
       const fwd = +(held.has("KeyW") || held.has("ArrowUp")) - +(held.has("KeyS") || held.has("ArrowDown"));
       const side = +held.has("KeyD") - +held.has("KeyA");
       const turn = +held.has("ArrowRight") - +held.has("ArrowLeft");
@@ -258,6 +268,7 @@ export function Rig() {
         // Heading 0 looks to +z, and a viewer's right is then -x.
         const wx = (Math.sin(r.look) * fwd - Math.cos(r.look) * side) * v;
         const wz = (Math.cos(r.look) * fwd + Math.sin(r.look) * side) * v;
+        r.end = null;
         const [lx, lz] = toLocal(pl, r.x, r.z);
         [r.x, r.z] = toWorld(pl, ...walker.slide(lx, lz, wx * pl.sx, wz * pl.sz));
         moving = 1; busy = true;
@@ -275,12 +286,16 @@ export function Rig() {
         if (r.face && r.path.length && left > 0.5) {
           const [tx, tz] = r.path[0];
           const h = Math.atan2(tx - r.x, tz - r.z);
-          r.lookTo = r.look + MathUtils.euclideanModulo(h - r.look + Math.PI, Math.PI * 2) - Math.PI;
+          turnTo(h);
           r.tiltTo = -0.06;
         }
         moving = 1; busy = true;
+        if (r.face && r.end !== null && left < 1.1) turnTo(r.end);
+      } else if (r.end !== null) {
+        if (r.face) { turnTo(r.end); r.tiltTo = -0.1; busy = true; } else r.end = null;
+        if (r.end !== null && Math.abs(r.look - r.lookTo) < 0.004) { r.end = null; r.face = false; }
       }
-      r.look = go(r.look, r.lookTo, r.face && r.path.length ? 3.5 : 16, 0.0004);
+      r.look = go(r.look, r.lookTo, r.face && (r.path.length || r.end !== null) ? 3.5 : 16, 0.0004);
       r.tilt = go(r.tilt, r.tiltTo, 14, 0.0004);
       r.bob += moving * dt * 8;
       const bob = reduce ? 0 : Math.sin(r.bob) * 0.008 * moving;
@@ -292,7 +307,10 @@ export function Rig() {
       cam.fov = r.arrived ? go(cam.fov, r.fov, 8, 0.02) : r.fov;
       if (!r.arrived) { r.arrived = true; r.shift = r.shiftY = 0; busy = true; }
       const [lx, lz] = toLocal(pl, r.x, r.z);
-      const room = PLANS[unit.plan].rooms.find((q) => lx >= q.x0 && lx <= q.x1 && lz >= q.z0 && lz <= q.z1)?.name ?? "Terrace";
+      const { rooms } = PLANS[unit.plan];
+      const cell = rooms.findIndex((q) => lx >= q.x0 && lx <= q.x1 && lz >= q.z0 && lz <= q.z1);
+      if (cell !== pace.cell && flat.current) { pace.cell = cell; flat.current.viewFrom(cell < 0 ? rooms.length : cell); }
+      const room = rooms[cell]?.name ?? "Terrace";
       if (room !== useStore.getState().room) useStore.getState().set({ room });
       pose.x = r.x; pose.z = r.z; pose.heading = r.look;
       pose.listeners.forEach((f) => f());
@@ -302,9 +320,26 @@ export function Rig() {
     cam.setViewOffset(size.width, size.height, r.shift * size.width, r.shiftY * size.height, size.width, size.height);
 
     if (busy || held.size) invalidate();
+
+    // Pick the drawing scale. Two late frames in a row step down; a long smooth run steps back up.
+    const top = Math.min(devicePixelRatio, STEPS[0]);
+    if (pace.step < 0) pace.step = STEPS.findIndex((v) => v <= Math.min(top, 1.25));
+    const now = performance.now(), ms = now - pace.at;
+    pace.at = now;
+    if (r.ready && r.since > 0.4 && ms < 250) {
+      if (ms > 24) { pace.quick = 0; if (++pace.slow >= 3 && pace.step < STEPS.length - 1) { pace.step++; pace.slow = 0; } }
+      else { pace.slow = Math.max(0, pace.slow - 0.34); if (++pace.quick > 150 && pace.step > 0 && STEPS[pace.step - 1] <= top) { pace.step--; pace.quick = 0; } }
+    }
+    clearTimeout(pace.timer);
+    // Once everything is still, one last frame at full sharpness.
+    const settle = !busy && !held.size && pace.moving;
+    if (busy || held.size) pace.moving = true;
+    if (settle) pace.timer = window.setTimeout(() => { pace.moving = false; invalidate(); }, 140);
+    const want = pace.moving ? STEPS[pace.step] : Math.max(1, top);
+    if (Math.abs(gl.getPixelRatio() - want) > 0.01) gl.setPixelRatio(want);
   });
   useEffect(() => {
-    if (process.env.NODE_ENV !== "production") Object.assign(window, { __tour: { store: useStore, rig: r, invalidate, cam } });
+    if (process.env.NODE_ENV !== "production") Object.assign(window, { __tour: { store: useStore, rig: r, invalidate, cam, gl } });
   }, [r, invalidate, cam]);
   return <primitive object={ring} />;
 }

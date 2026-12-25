@@ -6,6 +6,7 @@ import { useStore } from "@/lib/store";
 import { Atmosphere } from "./World";
 import { OpenFloor } from "./Flats";
 import { Rig } from "./Rig";
+import { Warm } from "./Warm";
 
 function Ready() {
   const { gl, invalidate } = useThree();
@@ -24,7 +25,7 @@ export default function SceneCanvas() {
   return (
     <Canvas
       frameloop="demand"
-      dpr={[1, 1.6]}
+      dpr={1}
       shadows={{ type: PCFShadowMap }}
       camera={{ fov: 34, near: 2, far: 1000, position: [0, 50, 100] }}
       gl={{ antialias: true, powerPreference: "high-performance", toneMapping: ACESFilmicToneMapping }}
@@ -34,6 +35,7 @@ export default function SceneCanvas() {
       <OpenFloor />
       <Rig />
       <Ready />
+      <Warm />
     </Canvas>
   );
 }

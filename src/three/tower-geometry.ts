@@ -171,20 +171,3 @@ export function shadowCaster(id: PlanId) {
   for (const b of plan.balconies) box(list, b.x0, CEILING + 0.05, b.z0, b.x1, CEILING + 0.3, b.z1);
   return mergeGeometries(list)!;
 }
-
-/** Lift lobby shown between flats when a floor is opened. */
-export function coreGeometry(id: PlanId) {
-  const floor: BufferGeometry[] = [], shaft: BufferGeometry[] = [], cap: BufferGeometry[] = [], door: BufferGeometry[] = [];
-  const z = id === "penthouse" ? [-7.8, -2.1] : [-7.8, 7.8];
-  box(floor, -2.9, -0.004, z[0], 2.9, 0.004, z[1]);
-  const block = (x0: number, z0: number, x1: number, z1: number) => { box(shaft, x0, 0, z0, x1, CEILING + 0.04, z1); box(cap, x0, CEILING + 0.04, z0, x1, CEILING + 0.052, z1); };
-  // Two lifts and a dog-leg stair.
-  for (const s of [-1, 1]) {
-    const zc = id === "penthouse" ? -5.9 : 0;
-    block(s * 2.88, zc - 1.1, s * 1.0, zc + 1.1);
-    box(door, s * 1.0, 0, zc - 0.5, s * 0.97, 2.2, zc + 0.5);
-  }
-  const zs = id === "penthouse" ? -4.4 : -7.4;
-  for (let i = 0; i < 9; i++) { box(shaft, -2.6, 0, zs + i * 0.27, -0.1, 0.17 * (i + 1), zs + (i + 1) * 0.27); if (id !== "penthouse") box(shaft, 0.1, 0, zs + i * 0.27, 2.6, 3.05 - 0.17 * i, zs + (i + 1) * 0.27); }
-  return { floor: mergeGeometries(floor)!, shaft: mergeGeometries(shaft)!, cap: mergeGeometries(cap)!, door: mergeGeometries(door)! };
-}

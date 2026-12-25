@@ -20,7 +20,7 @@ export function Building({ units }: { units: Unit[] }) {
       </Scroll>
       <div className="grid lg:grid-cols-2">
         <div className="relative aspect-[4/5] overflow-hidden lg:aspect-auto lg:min-h-[58rem]">
-          <Scroll mode="pass" className="drift absolute inset-0"><Image src="/views/terrace.webp" alt="Curved white terraces with planters and climbers" fill sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover" /></Scroll>
+          <Scroll mode="pass" className="drift absolute inset-0"><Image src="/scenes/terrace.webp" alt="Curved terraces at night, with planters and lit rooms behind them" fill sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover" /></Scroll>
         </div>
         <div className="px-5 py-16 md:px-14 md:py-28">
           <Reveal as="h2" kind="lines" className="display text-[clamp(2rem,4.6vw,4.4rem)]"><span className="line"><span>The planting</span></span>{" "}<span className="line"><span>came first</span></span></Reveal>

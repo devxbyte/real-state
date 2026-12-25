@@ -1,21 +1,38 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useThree } from "@react-three/fiber";
-import { CircleGeometry, CubeCamera, DoubleSide, FrontSide, type BufferGeometry, HalfFloatType, InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, WebGLCubeRenderTarget, type WebGLRenderTarget } from "three";
+import { CircleGeometry, CubeCamera, DoubleSide, FrontSide, type BufferGeometry, HalfFloatType, InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, type Scene, type WebGLRenderer, WebGLCubeRenderTarget, type WebGLRenderTarget } from "three";
 import { PLANS, STOREY, type PlanId } from "@/data/plans";
 import { floorY, planOfFloor, toWorld, UNITS } from "@/data/tower";
 import { downlights } from "@/geometry/furniture";
 import { useStore } from "@/lib/store";
 import { bakedMix, LAMPS, tex } from "./materials";
 import { loadFlat, type Flat } from "./flat";
-import { coreGeometry, sectionCaps, shadowCaster, storeyGeometry, type Part } from "./tower-geometry";
+import { outlook } from "./World";
+import { coreGeometry } from "./core";
+import { sectionCaps, shadowCaster, storeyGeometry, type Part } from "./tower-geometry";
 
 /** The opened storey: every flat on it, furnished, plus the lift lobby and clear glass. */
+/** What a point in the scene sees all round, ready to be reflected. */
+function capture(gl: WebGLRenderer, scene: Scene, x: number, y: number, z: number) {
+  const cube = new WebGLCubeRenderTarget(256, { type: HalfFloatType });
+  const cam = new CubeCamera(0.1, 700, cube);
+  cam.position.set(x, y, z);
+  cam.updateMatrixWorld();
+  cam.update(gl, scene);
+  const pmrem = new PMREMGenerator(gl);
+  const target = pmrem.fromCubemap(cube.texture);
+  pmrem.dispose();
+  cube.dispose();
+  return target;
+}
+
 export function OpenFloor() {
   const mode = useStore((s) => s.mode);
   const floor = useStore((s) => s.floor);
   const unitId = useStore((s) => s.unit);
-  const evening = useStore((s) => s.evening);
+  const wish = useStore((s) => s.evening);
+  const evening = useStore((s) => s.lit);
   const { gl, scene, invalidate } = useThree();
   const id: PlanId = planOfFloor(floor);
   const [flat, setFlat] = useState<{ id: PlanId; data: Flat } | null>(null);
@@ -40,12 +57,19 @@ export function OpenFloor() {
 
   useEffect(() => {
     if (!data) return;
-    bakedMix.value = evening ? 1 : 0;
-    data.setEvening(evening);
-    gl.shadowMap.needsUpdate = true;
-    invalidate();
-  }, [data, evening, mode, unitId, gl, invalidate]);
+    let live = true;
+    outlook(floor, wish).catch(() => {}).then(() => { if (live) return data.setEvening(wish); }).then(() => {
+      if (!live) return;
+      bakedMix.value = wish ? 1 : 0;
+      useStore.getState().set({ lit: wish });
+      gl.shadowMap.needsUpdate = true;
+      invalidate();
+    }, () => {});
+    return () => { live = false; };
+  }, [data, wish, floor, mode, unitId, gl, invalidate]);
 
+  const mirrors = useMemo(() => new Map<string, WebGLRenderTarget>(), []);
+  const room = useStore((s) => s.room);
   // Reflections indoors come from the room itself, captured once per light set.
   useEffect(() => {
     if (!data || mode !== "walk" || !unitId) return;
@@ -55,24 +79,36 @@ export function OpenFloor() {
       const plan = PLANS[unit.plan];
       const living = plan.rooms.find((r) => r.id === "living")!;
       const [x, z] = toWorld(unit.place, (living.x0 + living.x1) / 2, (living.z0 + living.z1) / 2);
-      const cube = new WebGLCubeRenderTarget(128, { type: HalfFloatType });
-      const cam = new CubeCamera(0.1, 700, cube);
-      cam.position.set(x, floorY(floor) + 1.5, z);
-      cam.updateMatrixWorld();
-      cam.update(gl, scene);
-      const pmrem = new PMREMGenerator(gl);
-      target = pmrem.fromCubemap(cube.texture);
-      pmrem.dispose();
-      cube.dispose();
-      for (const m of data.meshes) m.material.envMap = target.texture;
+      target = capture(gl, scene, x, floorY(floor) + 1.5, z);
+      for (const m of data.meshes) if (m.material.name !== "mirror" || !mirrors.size) m.material.envMap = target.texture;
       invalidate();
-    }, 500);
+    }, 700);
     return () => {
       clearTimeout(timer);
       for (const m of data.meshes) m.material.envMap = null;
       target?.dispose();
+      mirrors.forEach((t) => t.dispose());
+      mirrors.clear();
     };
-  }, [data, mode, unitId, floor, evening, gl, scene, invalidate]);
+  }, [data, mode, unitId, floor, evening, gl, scene, mirrors, invalidate]);
+
+  // A bathroom or dressing mirror shows its own room, captured the first time someone walks in.
+  useEffect(() => {
+    if (!data || mode !== "walk" || !unitId) return;
+    const unit = UNITS.find((u) => u.id === unitId)!, plan = PLANS[unit.plan];
+    const b = plan.rooms.find((q) => q.name === room);
+    if (!b || !plan.items.some((i) => (i.k === "vanity" || i.k === "dressing") && i.x > b.x0 && i.x < b.x1 && i.z > b.z0 && i.z < b.z1)) return;
+    const timer = setTimeout(() => {
+      let t = mirrors.get(b.id);
+      if (!t) {
+        const [x, z] = toWorld(unit.place, (b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2);
+        mirrors.set(b.id, (t = capture(gl, scene, x, floorY(floor) + 1.5, z)));
+      }
+      for (const m of data.meshes) if (m.material.name === "mirror") m.material.envMap = t.texture;
+      invalidate();
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [data, mode, unitId, room, floor, evening, gl, scene, mirrors, invalidate]);
 
   const extras = useMemo(() => {
     const caps = sectionCaps(id);
@@ -94,13 +130,13 @@ export function OpenFloor() {
     screen: new MeshStandardMaterial({ color: "#8a6a4c", roughness: 0.9, map: tex("slats", true), alphaTest: 0.5, side: DoubleSide }),
     lantern: new MeshStandardMaterial({ color: "#d6cfc2", roughness: 0.9, emissive: "#ff9d4a", emissiveIntensity: 0 }),
   }), []);
-  useEffect(() => { skin.lantern.emissiveIntensity = evening ? 0.8 : 0.12; invalidate(); }, [skin, evening, invalidate]);
+  useEffect(() => { skin.lantern.emissiveIntensity = evening ? 1.1 : 0.12; invalidate(); }, [skin, evening, invalidate]);
+  // The whole storey is drawn from above; indoors the camera rig narrows it to the rooms in view.
+  useEffect(() => { if (data && mode === "floor") { data.viewFrom(null); invalidate(); } }, [data, mode, invalidate]);
   const mats = useMemo(() => ({
     unseen: new MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: FrontSide }),
     cap: new MeshStandardMaterial({ color: "#cfc9be", roughness: 0.9, envMapIntensity: 0.3 }),
-    lobby: new MeshStandardMaterial({ color: "#b9b2a5", roughness: 0.6, envMapIntensity: 0.4 }),
-    shaft: new MeshStandardMaterial({ color: "#b9b2a6", roughness: 0.9, envMapIntensity: 0.3 }),
-    door: new MeshStandardMaterial({ color: "#b08a5a", roughness: 0.3, metalness: 0.8 }),
+    core: new MeshBasicMaterial({ vertexColors: true }),
     glass: new MeshStandardMaterial({ color: "#dfeef2", roughness: 0.03, metalness: 0, transparent: true, opacity: 0.1, depthWrite: false }),
   }), []);
 
@@ -130,14 +166,7 @@ export function OpenFloor() {
           {mode === "walk" && ["slab", "frame", "rail"].includes(part) && <mesh geometry={g} material={skin[part]} position-y={STOREY} />}
         </group>
       ))}
-      {mode === "floor" && (
-        <>
-          <mesh geometry={extras.core.floor} material={mats.lobby} receiveShadow />
-          <mesh geometry={extras.core.shaft} material={mats.shaft} receiveShadow castShadow />
-          <mesh geometry={extras.core.cap} material={mats.cap} />
-          <mesh geometry={extras.core.door} material={mats.door} />
-        </>
-      )}
+      {mode === "floor" && <mesh geometry={extras.core} material={mats.core} />}
     </group>
   );
 }

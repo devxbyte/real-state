@@ -14,8 +14,12 @@ interface State {
   units: Unit[];
   /** Storey the photograph is zooming into. */
   dive: number | null;
+  /** The hero shows the drone lap in place of the photograph. */
+  drone: boolean;
   /** Baked light set used indoors. */
   evening: boolean;
+  /** The light set on screen. It follows `evening` once everything for it has loaded, so room and city change together. */
+  lit: boolean;
   room: string | null;
   loading: boolean;
   ready: boolean;
@@ -34,7 +38,9 @@ export const useStore = create<State>((set, get) => ({
   unit: null,
   units: [],
   dive: null,
-  evening: false,
+  drone: false,
+  evening: true,
+  lit: true,
   room: null,
   loading: false,
   ready: false,
@@ -60,6 +66,6 @@ export const useStore = create<State>((set, get) => ({
 
 /** Per-frame values, kept out of React. */
 export const pose = { x: 0, z: 0, heading: 0, listeners: new Set<() => void>() };
-/** Walk requests from the UI, in plan coordinates. */
-export const walkTo: { current: ((x: number, z: number) => void) | null } = { current: null };
+/** Walk requests from the UI, in plan coordinates. With `room` set, the walk ends at the best view of the room there. */
+export const walkTo: { current: ((x: number, z: number, room?: boolean) => void) | null } = { current: null };
 export const held = new Set<string>();
